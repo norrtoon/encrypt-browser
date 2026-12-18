@@ -6,7 +6,6 @@ use std::time::Instant;
 use encrypt_adblock as _;
 use encrypt_ai_providers as _;
 use encrypt_ai_tools as _;
-use encrypt_core as _;
 use encrypt_import as _;
 use encrypt_ipc as _;
 use encrypt_mcp as _;
@@ -14,15 +13,14 @@ use encrypt_passwords as _;
 use encrypt_search as _;
 use encrypt_storage as _;
 
-const DEFAULT_URL: &str = "https://example.com";
-
 fn main() -> std::process::ExitCode {
     let started_at = Instant::now();
 
-    // `--url=<адрес>` переопределяет стартовую страницу (удобно для проверок).
+    // Стартовая страница — новая вкладка; `--url=<адрес>` её переопределяет (удобно для
+    // проверок).
     let start_url = std::env::args()
         .find_map(|arg| arg.strip_prefix("--url=").map(str::to_owned))
-        .unwrap_or_else(|| DEFAULT_URL.to_owned());
+        .unwrap_or_else(|| encrypt_core::NEW_TAB_URL.to_owned());
 
     // `--ui-dev-url=http://localhost:5173` — интерфейс с dev-сервера Vite (HMR).
     // Работает только в debug-сборке (`scripts/build-app.sh --debug`).

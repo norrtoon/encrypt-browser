@@ -11,32 +11,51 @@ use objc2::{
 use objc2_app_kit::{
     NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem, NSMenuItemValidation,
 };
-use objc2_foundation::NSString;
+use objc2_foundation::{NSLocale, NSString};
 
-/// Полноэкранный режим главного окна. Окно принадлежит движку (crate engine), поэтому
-/// меню только вызывает эти функции. Обе вызываются в главном потоке.
-pub struct FullscreenActions {
+/// Действия меню над главным окном и его вкладками. Окно и вкладки принадлежат движку
+/// (crate engine), поэтому меню только вызывает эти функции. Все вызываются в главном
+/// потоке.
+pub struct MenuActions {
     /// Окно сейчас в полноэкранном режиме.
     pub is_fullscreen: Box<dyn Fn() -> bool>,
     /// Войти в полноэкранный режим или выйти из него.
-    pub toggle: Box<dyn Fn()>,
+    pub toggle_fullscreen: Box<dyn Fn()>,
+    /// Новая вкладка (Cmd+T).
+    pub new_tab: Box<dyn Fn()>,
+    /// Закрыть активную вкладку (Cmd+W).
+    pub close_tab: Box<dyn Fn()>,
+    /// Соседняя вкладка по кругу: 1 — следующая (Ctrl+Tab), −1 — предыдущая.
+    pub select_neighbor_tab: Box<dyn Fn(isize)>,
 }
 
-impl std::fmt::Debug for FullscreenActions {
+impl std::fmt::Debug for MenuActions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FullscreenActions").finish_non_exhaustive()
+        f.debug_struct("MenuActions").finish_non_exhaustive()
     }
 }
 
 const ENTER_FULLSCREEN: &str = "Войти в полноэкранный режим";
 const EXIT_FULLSCREEN: &str = "Выйти из полноэкранного режима";
 
-/// Ставит главное меню: «Encrypt» (скрыть, выйти), «Правка» (копировать, вставить …),
-/// «Вид» (полноэкранный режим) и «Окно» (свернуть, закрыть).
+/// `NSLocale.preferredLanguages`: языки из «Системные настройки → Основные → Язык и
+/// регион» по порядку.
+pub fn preferred_languages() -> Vec<String> {
+    NSLocale::preferredLanguages()
+        .iter()
+        .map(|tag| tag.to_string())
+        .collect()
+}
+
+/// Ставит главное меню: «Encrypt» (скрыть, выйти), «Файл» (вкладки, закрыть окно),
+/// «Правка» (копировать, вставить …), «Вид» (полноэкранный режим) и «Окно» (свернуть,
+/// переключение вкладок).
 ///
 /// Без меню на macOS не работают Cmd+Q, Cmd+W и стандартные Cmd+C / Cmd+V в полях
-/// ввода. Вызывать в главном потоке после создания `NSApplication`.
-pub fn install_main_menu(app_name: &str, fullscreen: FullscreenActions) {
+/// ввода. Сочетания вкладок (Cmd+T, Cmd+W, Ctrl+Tab) тоже живут здесь: так они работают,
+/// где бы ни был фокус (адресная строка или страница). Cmd+1…9 обрабатывает движок. Вызывать в главном
+/// потоке после создания `NSApplication`.
+pub fn install_main_menu(app_name: &str, actions: MenuActions) {
     let mtm = MainThreadMarker::new().expect("install_main_menu must run on the main thread");
     let app = NSApplication::sharedApplication(mtm);
 
@@ -77,6 +96,33 @@ pub fn install_main_menu(app_name: &str, fullscreen: FullscreenActions) {
         "q",
     );
 
+    // Пункты вкладок и «Вид» вызывают движок через свою цель (MenuTarget).
+    let target = MenuTarget::new(mtm, actions);
+    let targeted = |item: &NSMenuItem| {
+        // SAFETY: цель живёт до конца процесса (MENU_TARGET), меню держит её слабо.
+        unsafe { item.setTarget(Some(&target)) };
+    };
+
+    let file = submenu(mtm, &main_menu, "Файл");
+    targeted(&add(
+        mtm,
+        &file,
+        "Новая вкладка",
+        Some(sel!(newEncryptTab:)),
+        "t",
+    ));
+    file.addItem(&NSMenuItem::separatorItem(mtm));
+    targeted(&add(
+        mtm,
+        &file,
+        "Закрыть вкладку",
+        Some(sel!(closeEncryptTab:)),
+        "w",
+    ));
+    let close_window = add(mtm, &file, "Закрыть окно", Some(sel!(performClose:)), "w");
+    close_window
+        .setKeyEquivalentModifierMask(NSEventModifierFlags::Command | NSEventModifierFlags::Shift);
+
     let edit = submenu(mtm, &main_menu, "Правка");
     add(mtm, &edit, "Отменить", Some(sel!(undo:)), "z");
     let redo = add(mtm, &edit, "Повторить", Some(sel!(redo:)), "z");
@@ -91,7 +137,6 @@ pub fn install_main_menu(app_name: &str, fullscreen: FullscreenActions) {
     // стандартный `toggleFullScreen:`: тот ушёл бы в key window, а это может быть
     // дочернее окно полосы интерфейса. Текст пункта меняется в `validateMenuItem:`.
     let view = submenu(mtm, &main_menu, "Вид");
-    let target = MenuTarget::new(mtm, fullscreen);
     let item = add(
         mtm,
         &view,
@@ -102,9 +147,7 @@ pub fn install_main_menu(app_name: &str, fullscreen: FullscreenActions) {
     item.setKeyEquivalentModifierMask(
         NSEventModifierFlags::Command | NSEventModifierFlags::Control,
     );
-    // SAFETY: цель живёт до конца процесса (MENU_TARGET), меню держит её слабо.
-    unsafe { item.setTarget(Some(&target)) };
-    MENU_TARGET.with(|cell| *cell.borrow_mut() = Some(target));
+    targeted(&item);
 
     let window = submenu(mtm, &main_menu, "Окно");
     add(
@@ -114,7 +157,28 @@ pub fn install_main_menu(app_name: &str, fullscreen: FullscreenActions) {
         Some(sel!(performMiniaturize:)),
         "m",
     );
-    add(mtm, &window, "Закрыть", Some(sel!(performClose:)), "w");
+    window.addItem(&NSMenuItem::separatorItem(mtm));
+    let next = add(
+        mtm,
+        &window,
+        "Следующая вкладка",
+        Some(sel!(selectNextEncryptTab:)),
+        "\t",
+    );
+    next.setKeyEquivalentModifierMask(NSEventModifierFlags::Control);
+    targeted(&next);
+    let previous = add(
+        mtm,
+        &window,
+        "Предыдущая вкладка",
+        Some(sel!(selectPreviousEncryptTab:)),
+        "\t",
+    );
+    previous
+        .setKeyEquivalentModifierMask(NSEventModifierFlags::Control | NSEventModifierFlags::Shift);
+    targeted(&previous);
+    window.addItem(&NSMenuItem::separatorItem(mtm));
+    MENU_TARGET.with(|cell| *cell.borrow_mut() = Some(target));
 
     app.setMainMenu(Some(&main_menu));
     app.setWindowsMenu(Some(&window));
@@ -128,13 +192,33 @@ thread_local! {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = FullscreenActions]
+    #[ivars = MenuActions]
     struct MenuTarget;
 
     impl MenuTarget {
         #[unsafe(method(toggleEncryptFullScreen:))]
         fn toggle_fullscreen(&self, _sender: Option<&AnyObject>) {
-            (self.ivars().toggle)();
+            (self.ivars().toggle_fullscreen)();
+        }
+
+        #[unsafe(method(newEncryptTab:))]
+        fn new_tab(&self, _sender: Option<&AnyObject>) {
+            (self.ivars().new_tab)();
+        }
+
+        #[unsafe(method(closeEncryptTab:))]
+        fn close_tab(&self, _sender: Option<&AnyObject>) {
+            (self.ivars().close_tab)();
+        }
+
+        #[unsafe(method(selectNextEncryptTab:))]
+        fn select_next_tab(&self, _sender: Option<&AnyObject>) {
+            (self.ivars().select_neighbor_tab)(1);
+        }
+
+        #[unsafe(method(selectPreviousEncryptTab:))]
+        fn select_previous_tab(&self, _sender: Option<&AnyObject>) {
+            (self.ivars().select_neighbor_tab)(-1);
         }
     }
 
@@ -157,7 +241,7 @@ define_class!(
 );
 
 impl MenuTarget {
-    fn new(mtm: MainThreadMarker, actions: FullscreenActions) -> Retained<Self> {
+    fn new(mtm: MainThreadMarker, actions: MenuActions) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(actions);
         // SAFETY: `init` у NSObject без аргументов.
         unsafe { msg_send![super(this), init] }

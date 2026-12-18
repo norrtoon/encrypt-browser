@@ -49,11 +49,23 @@ pub fn run(config: Config) -> Result<(), Error> {
     } else {
         format!("{cache}/Default")
     };
+    // Язык интерфейса Chromium и Accept-Language — из предпочитаемых языков системы
+    // (SPEC §3, «Язык»).
+    let languages = encrypt_platform::preferred_languages();
+    let locale = encrypt_core::locale::ui_locale(&languages, &available_locales(&exe));
+    let accept_languages = encrypt_core::locale::accept_languages(&languages);
+    if std::env::var_os("ENCRYPT_DEBUG_LOCALE").is_some() {
+        eprintln!(
+            "[encrypt] locale: system {languages:?} → ui {locale}, accept-language {accept_languages}"
+        );
+    }
     let settings = Settings {
         // Sandbox helper-процессов включён (фича `sandbox` cef-rs).
         no_sandbox: 0,
         root_cache_path: CefString::from(cache.as_str()),
         cache_path: CefString::from(cache_path.as_str()),
+        locale: CefString::from(locale.as_str()),
+        accept_language_list: CefString::from(accept_languages.as_str()),
         ..Default::default()
     };
 
@@ -70,9 +82,12 @@ pub fn run(config: Config) -> Result<(), Error> {
 
     encrypt_platform::macos::install_main_menu(
         &config.app_name,
-        encrypt_platform::macos::FullscreenActions {
+        encrypt_platform::macos::MenuActions {
             is_fullscreen: Box::new(browser::is_main_window_fullscreen),
-            toggle: Box::new(browser::toggle_main_window_fullscreen),
+            toggle_fullscreen: Box::new(browser::toggle_main_window_fullscreen),
+            new_tab: Box::new(browser::new_tab),
+            close_tab: Box::new(browser::close_active_tab),
+            select_neighbor_tab: Box::new(browser::select_neighbor_tab),
         },
     );
 
@@ -80,6 +95,45 @@ pub fn run(config: Config) -> Result<(), Error> {
     shutdown();
     drop(loader);
     Ok(())
+}
+
+/// Переводы, которые есть в CEF: папки `<locale>.lproj` с `locale.pak` в ресурсах
+/// фреймворка. Имена приводятся к виду Chromium: `en` → `en-US`, `en_GB` → `en-GB`.
+fn available_locales(exe: &std::path::Path) -> Vec<String> {
+    let Some(resources) = exe
+        .parent()
+        .and_then(|macos| macos.parent())
+        .map(|contents| {
+            contents.join("Frameworks/Chromium Embedded Framework.framework/Resources")
+        })
+    else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(resources) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().join("locale.pak").is_file())
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            lproj_locale(&name)
+        })
+        .collect()
+}
+
+/// `ru.lproj` → `ru`, `en.lproj` → `en-US`, `pt_BR.lproj` → `pt-BR`; грамматические
+/// варианты (`ru_FEMININE.lproj`) пропускаются.
+fn lproj_locale(name: &str) -> Option<String> {
+    let base = name.strip_suffix(".lproj")?;
+    if base.contains("FEMININE") || base.contains("MASCULINE") || base.contains("NEUTER") {
+        return None;
+    }
+    Some(if base == "en" {
+        "en-US".to_owned()
+    } else {
+        base.replace('_', "-")
+    })
 }
 
 pub fn run_subprocess() -> i32 {
@@ -108,4 +162,19 @@ pub fn run_subprocess() -> i32 {
     drop(loader);
     drop(sandbox);
     code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lproj_locale;
+
+    #[test]
+    fn maps_lproj_names_to_chromium_locales() {
+        assert_eq!(lproj_locale("ru.lproj").as_deref(), Some("ru"));
+        assert_eq!(lproj_locale("en.lproj").as_deref(), Some("en-US"));
+        assert_eq!(lproj_locale("en_GB.lproj").as_deref(), Some("en-GB"));
+        assert_eq!(lproj_locale("es_419.lproj").as_deref(), Some("es-419"));
+        assert_eq!(lproj_locale("ru_FEMININE.lproj"), None);
+        assert_eq!(lproj_locale("Info.plist"), None);
+    }
 }

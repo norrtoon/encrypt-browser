@@ -2,15 +2,15 @@
 //! следующей активной при закрытии (как в Chrome). Чистая логика без CEF: движок хранит
 //! по вкладке свой браузер и синхронизирует его с этой моделью (docs/tabs.md).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Идентификатор вкладки. Уникален в пределах запуска браузера.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct TabId(pub u64);
 
 /// Идентификатор окна. Уникален в пределах запуска браузера.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct WindowId(pub u64);
 
@@ -21,6 +21,10 @@ pub struct IdGen {
 }
 
 impl IdGen {
+    pub const fn new() -> Self {
+        Self { last: 0 }
+    }
+
     pub fn next_tab(&mut self) -> TabId {
         self.last += 1;
         TabId(self.last)
@@ -33,7 +37,7 @@ impl IdGen {
 }
 
 /// Состояние вкладки, которое видит интерфейс.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tab {
     pub id: TabId,
@@ -94,7 +98,7 @@ pub struct Window {
 }
 
 impl Window {
-    pub fn new(id: WindowId) -> Self {
+    pub const fn new(id: WindowId) -> Self {
         Self {
             id,
             tabs: Vec::new(),

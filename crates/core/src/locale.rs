@@ -69,20 +69,23 @@ pub fn ui_locale(preferred: &[String], available: &[String]) -> String {
 /// Список для `Accept-Language` (CEF `accept_language_list`, через запятую, без
 /// пробелов и весов: веса Chromium расставляет сам). На каждый язык системы — тег с
 /// регионом и затем язык без региона: `["ru-RU", "en-GB"]` → `ru-RU,ru,en-GB,en`.
+/// Английский добавляется в конец запасным, как в Chrome: многие сайты не знают
+/// других языков из списка.
 pub fn accept_languages(preferred: &[String]) -> String {
-    let mut list: Vec<String> = Vec::new();
-    let mut push = |tag: String| {
+    fn push(list: &mut Vec<String>, tag: String) {
         if !list.iter().any(|known| known.eq_ignore_ascii_case(&tag)) {
             list.push(tag);
         }
-    };
+    }
+    let mut list: Vec<String> = Vec::new();
     for tag in preferred.iter().filter_map(|tag| normalize_tag(tag)) {
         let language = tag.split('-').next().unwrap_or(&tag).to_owned();
-        push(tag);
-        push(language);
+        push(&mut list, tag);
+        push(&mut list, language);
     }
-    if list.is_empty() {
-        return "en-US,en".to_owned();
+    if !list.iter().any(|tag| tag == "en" || tag.starts_with("en-")) {
+        push(&mut list, "en-US".to_owned());
+        push(&mut list, "en".to_owned());
     }
     list.join(",")
 }
@@ -144,7 +147,7 @@ mod tests {
             accept_languages(&s(&["ru", "en-GB", "en-US"])),
             "ru,en-GB,en,en-US"
         );
-        assert_eq!(accept_languages(&s(&["zh-Hans-CN"])), "zh-CN,zh");
+        assert_eq!(accept_languages(&s(&["zh-Hans-CN"])), "zh-CN,zh,en-US,en");
         assert_eq!(accept_languages(&s(&["und", ""])), "en-US,en");
         assert_eq!(accept_languages(&[]), "en-US,en");
     }

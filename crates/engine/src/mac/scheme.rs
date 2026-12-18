@@ -1,5 +1,9 @@
-//! Схема `encrypt://ui/…`: отдаёт собранный интерфейс (`ui/dist`) из
+//! Схема `encrypt://`: отдаёт собранный интерфейс (`ui/dist`) из
 //! `Encrypt.app/Contents/Resources/ui`. Почему своя схема, а не `file://`, — в `docs/ipc.md`.
+//!
+//! - `encrypt://ui/…` — интерфейс браузера (служебная вьюшка, с мостом IPC);
+//! - `encrypt://newtab/` — страница новой вкладки (`dist/newtab.html`, вкладка сайта, без
+//!   моста), её ресурсы — `encrypt://newtab/assets/…` из общей `dist/assets/`.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -8,9 +12,36 @@ use cef::*;
 use encrypt_ipc::{UI_HOST, UI_ORIGIN, UI_SCHEME};
 
 /// Политика безопасности страниц интерфейса: только свои ресурсы, без сети и фреймов.
+/// Исключение — картинки по https: иконки сайтов во вкладках.
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-     img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; \
+     img-src 'self' data: https:; font-src 'self'; connect-src 'none'; object-src 'none'; \
      base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// Политика страницы новой вкладки: свои скрипты, картинки сайтов и обоев (`https:`,
+/// `blob:` для своей картинки из IndexedDB), поиск формой на https-поисковик.
+const NEW_TAB_CSP: &str = "default-src 'self'; script-src 'self'; \
+     style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; \
+     connect-src 'none'; object-src 'none'; base-uri 'none'; form-action https:; \
+     frame-ancestors 'none'";
+
+/// Хост страницы новой вкладки: `encrypt://newtab/`.
+const NEW_TAB_HOST: &str = "newtab";
+const NEW_TAB_ORIGIN: &str = "encrypt://newtab";
+
+/// Заглушка новой вкладки, если в bundle нет `newtab.html` (интерфейс не собран).
+/// Цвета — системные (`Canvas`, `CanvasText`): своей темы у неё нет.
+const NEW_TAB_FALLBACK: &str = "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">\
+<title>Новая вкладка</title><meta name=\"color-scheme\" content=\"light dark\">\
+<style>html,body{height:100%;margin:0}body{display:grid;place-items:center;\
+background:Canvas;color:GrayText;font:15px -apple-system,system-ui,sans-serif}</style>\
+</head><body><p>Введите адрес в адресной строке</p></body></html>";
+
+/// Какую страницу отдаёт фабрика.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Site {
+    Ui,
+    NewTab,
+}
 
 /// Регистрирует схему. Вызывается из `App::on_register_custom_schemes` во всех процессах.
 ///
@@ -30,14 +61,17 @@ pub fn register(registrar: Option<&mut SchemeRegistrar>) {
     registrar.add_custom_scheme(Some(&CefString::from(UI_SCHEME)), options);
 }
 
-/// Подключает обработчик схемы. Вызывать в главном процессе после `cef::initialize`.
-pub fn install_handler(ui_dir: PathBuf) {
-    let mut factory = UiSchemeFactory::new(Arc::new(ui_dir));
-    register_scheme_handler_factory(
-        Some(&CefString::from(UI_SCHEME)),
-        Some(&CefString::from(UI_HOST)),
-        Some(&mut factory),
-    );
+/// Подключает обработчики схемы. Вызывать в главном процессе после `cef::initialize`.
+pub fn install_handlers(ui_dir: PathBuf) {
+    let ui_dir = Arc::new(ui_dir);
+    for (host, site) in [(UI_HOST, Site::Ui), (NEW_TAB_HOST, Site::NewTab)] {
+        let mut factory = UiSchemeFactory::new(ui_dir.clone(), site);
+        register_scheme_handler_factory(
+            Some(&CefString::from(UI_SCHEME)),
+            Some(&CefString::from(host)),
+            Some(&mut factory),
+        );
+    }
 }
 
 /// Папка с интерфейсом внутри bundle: `Contents/MacOS/Encrypt` → `Contents/Resources/ui`.
@@ -48,13 +82,28 @@ pub fn bundled_ui_dir() -> Option<PathBuf> {
 
 /// Путь файла для `encrypt://ui/<path>`; `None` — адрес не наш или выходит за папку UI.
 fn resolve(ui_dir: &Path, url: &str) -> Option<PathBuf> {
-    let rest = url.strip_prefix(UI_ORIGIN)?;
+    resolve_in(ui_dir, url, UI_ORIGIN, "index.html")
+}
+
+/// Путь файла для `encrypt://newtab/<path>`: корень и `index.html` — `newtab.html`,
+/// остальное — только общие ресурсы `assets/`.
+fn resolve_new_tab(ui_dir: &Path, url: &str) -> Option<PathBuf> {
+    let path = resolve_in(ui_dir, url, NEW_TAB_ORIGIN, "newtab.html")?;
+    let relative = path.strip_prefix(ui_dir).ok()?;
+    if relative == Path::new("index.html") {
+        return Some(ui_dir.join("newtab.html"));
+    }
+    (relative == Path::new("newtab.html") || relative.starts_with("assets")).then_some(path)
+}
+
+fn resolve_in(ui_dir: &Path, url: &str, origin: &str, index: &str) -> Option<PathBuf> {
+    let rest = url.strip_prefix(origin)?;
     if !(rest.is_empty() || rest.starts_with(['/', '?', '#'])) {
         return None; // encrypt://uiother/… — чужой хост
     }
     let path = rest.split(['?', '#']).next().unwrap_or("");
     let path = path.strip_prefix('/').unwrap_or(path);
-    let path = if path.is_empty() { "index.html" } else { path };
+    let path = if path.is_empty() { index } else { path };
     let relative = Path::new(path);
     if !relative
         .components()
@@ -82,6 +131,7 @@ fn mime_type(path: &Path) -> &'static str {
 wrap_scheme_handler_factory! {
     struct UiSchemeFactory {
         ui_dir: Arc<PathBuf>,
+        site: Site,
     }
 
     impl SchemeHandlerFactory {
@@ -93,14 +143,23 @@ wrap_scheme_handler_factory! {
             request: Option<&mut Request>,
         ) -> Option<ResourceHandler> {
             let url = CefString::from(&request?.url()).to_string();
-            let file = resolve(&self.ui_dir, &url);
+            let (file, csp) = match self.site {
+                Site::Ui => (resolve(&self.ui_dir, &url), CSP),
+                Site::NewTab => (resolve_new_tab(&self.ui_dir, &url), NEW_TAB_CSP),
+            };
             let (status, mime, body) = match file.as_deref().map(|p| (p, std::fs::read(p))) {
                 Some((path, Ok(body))) => (200, mime_type(path), body),
+                Some((path, Err(_)))
+                    if self.site == Site::NewTab && path.ends_with("newtab.html") =>
+                {
+                    (200, "text/html", NEW_TAB_FALLBACK.as_bytes().to_vec())
+                }
                 _ => (404, "text/plain", b"Not found".to_vec()),
             };
             Some(UiResourceHandler::new(
                 status,
                 mime,
+                csp,
                 Arc::from(body),
                 Arc::new(Mutex::new(0)),
             ))
@@ -112,6 +171,7 @@ wrap_resource_handler! {
     struct UiResourceHandler {
         status: i32,
         mime: &'static str,
+        csp: &'static str,
         body: Arc<[u8]>,
         offset: Arc<Mutex<usize>>,
     }
@@ -140,7 +200,7 @@ wrap_resource_handler! {
                 response.set_status(self.status);
                 response.set_mime_type(Some(&CefString::from(self.mime)));
                 for (name, value) in [
-                    ("Content-Security-Policy", CSP),
+                    ("Content-Security-Policy", self.csp),
                     ("X-Content-Type-Options", "nosniff"),
                     ("Cache-Control", "no-cache"),
                 ] {
@@ -193,6 +253,38 @@ mod tests {
             resolve(dir, "encrypt://ui/assets/a.js?v=1#x"),
             Some(dir.join("assets/a.js"))
         );
+    }
+
+    #[test]
+    fn resolves_new_tab_paths() {
+        let dir = Path::new("/ui");
+        for url in [
+            "encrypt://newtab/",
+            "encrypt://newtab",
+            "encrypt://newtab/index.html",
+            "encrypt://newtab/?mode=dark",
+        ] {
+            assert_eq!(
+                resolve_new_tab(dir, url),
+                Some(dir.join("newtab.html")),
+                "{url}"
+            );
+        }
+        assert_eq!(
+            resolve_new_tab(dir, "encrypt://newtab/assets/a.js"),
+            Some(dir.join("assets/a.js"))
+        );
+        // Интерфейс браузера и прочие файлы с origin новой вкладки не отдаются.
+        for url in [
+            "encrypt://newtab/src/main.ts",
+            "encrypt://newtab/favicon.svg",
+            "encrypt://newtab/../index.html",
+            "encrypt://newtab/assets/../index.html",
+            "encrypt://ui/newtab.html",
+            "encrypt://newtabx/",
+        ] {
+            assert_eq!(resolve_new_tab(dir, url), None, "{url}");
+        }
     }
 
     #[test]

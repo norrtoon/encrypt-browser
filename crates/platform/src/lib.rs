@@ -22,6 +22,20 @@ pub fn profile_dir() -> Option<PathBuf> {
     )
 }
 
+/// Предпочитаемые языки системы по порядку, как BCP 47-теги (`["ru-RU", "en-US"]`).
+/// Из них ядро выбирает язык интерфейса Chromium и `Accept-Language`
+/// (`encrypt_core::locale`). Пустой список — язык неизвестен.
+pub fn preferred_languages() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::preferred_languages()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

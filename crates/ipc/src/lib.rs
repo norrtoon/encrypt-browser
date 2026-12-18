@@ -7,10 +7,8 @@
 //! Транспорт (process messages CEF) описан в `docs/ipc.md`. Типы на стороне UI повторены
 //! в `ui/src/chrome/ipc.ts`; при изменении меняйте оба места.
 
+use encrypt_core::tabs::{Tab, TabId};
 use serde::{Deserialize, Serialize};
-
-// Связь задана заранее по SPEC §4; уберётся, когда появится реальный код.
-use encrypt_core as _;
 
 /// Схема, по которой отдаётся интерфейс из ресурсов `.app`.
 pub const UI_SCHEME: &str = "encrypt";
@@ -28,14 +26,32 @@ pub const JS_BRIDGE: &str = "encryptIpc";
 /// Предел размера одного сообщения от UI: защита от мусора и злоупотреблений.
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
-/// Команда от интерфейса ядру.
+/// Команда от интерфейса ядру. Навигационные команды относятся к активной вкладке.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
 pub enum Command {
     Back,
     Forward,
     Reload,
-    Navigate { url: String },
+    Navigate {
+        url: String,
+    },
+    /// Новая вкладка в конце и сразу активная. Без `url` — страница новой вкладки.
+    NewTab {
+        #[serde(default)]
+        url: Option<String>,
+    },
+    CloseTab {
+        id: TabId,
+    },
+    ActivateTab {
+        id: TabId,
+    },
+    /// Переместить вкладку на позицию `index` (закреплённые остаются впереди).
+    MoveTab {
+        id: TabId,
+        index: usize,
+    },
 }
 
 /// Событие от ядра интерфейсу.
@@ -54,6 +70,16 @@ pub enum Event {
     /// `content` — полноэкранный режим запросила страница (видео, Fullscreen API);
     /// тогда подсказку о выходе показывает Chromium, а не интерфейс.
     FullscreenChanged { fullscreen: bool, content: bool },
+    /// Полный список вкладок окна по порядку и активная вкладка. Приходит при открытии,
+    /// закрытии, перемещении, переключении и при загрузке интерфейса.
+    TabsChanged {
+        tabs: Vec<Tab>,
+        active: Option<TabId>,
+    },
+    /// Изменилось состояние одной вкладки (адрес, заголовок, загрузка …).
+    TabUpdated { tab: Tab },
+    /// Поставить фокус в адресную строку (новая вкладка, стартовая страница).
+    FocusAddressBar,
 }
 
 /// Ошибка разбора сообщения от UI.
@@ -87,7 +113,7 @@ impl Command {
 impl Event {
     /// Кодирует событие в JSON для UI.
     pub fn encode(&self) -> String {
-        // Сериализация этих типов не может упасть: только строки и bool.
+        // Сериализация этих типов не может упасть: только строки, числа и bool.
         serde_json::to_string(self).unwrap_or_else(|_| String::from("null"))
     }
 }
@@ -119,8 +145,42 @@ mod tests {
     }
 
     #[test]
+    fn decodes_tab_commands() {
+        assert_eq!(
+            Command::decode(r#"{"type":"NewTab"}"#).ok(),
+            Some(Command::NewTab { url: None })
+        );
+        assert_eq!(
+            Command::decode(r#"{"type":"NewTab","url":"https://a.b/"}"#).ok(),
+            Some(Command::NewTab {
+                url: Some("https://a.b/".into())
+            })
+        );
+        assert_eq!(
+            Command::decode(r#"{"type":"CloseTab","id":3}"#).ok(),
+            Some(Command::CloseTab { id: TabId(3) })
+        );
+        assert_eq!(
+            Command::decode(r#"{"type":"ActivateTab","id":4}"#).ok(),
+            Some(Command::ActivateTab { id: TabId(4) })
+        );
+        assert_eq!(
+            Command::decode(r#"{"type":"MoveTab","id":4,"index":0}"#).ok(),
+            Some(Command::MoveTab {
+                id: TabId(4),
+                index: 0
+            })
+        );
+    }
+
+    #[test]
     fn rejects_bad_commands() {
         for bad in [
+            r#"{"type":"CloseTab"}"#,
+            r#"{"type":"CloseTab","id":-1}"#,
+            r#"{"type":"CloseTab","id":"3"}"#,
+            r#"{"type":"MoveTab","id":1}"#,
+            r#"{"type":"NewTab","url":1}"#,
             "",
             "null",
             r#"{"type":"Exit"}"#,
@@ -166,6 +226,29 @@ mod tests {
         assert_eq!(
             event.encode(),
             r#"{"type":"FullscreenChanged","fullscreen":true,"content":false}"#
+        );
+    }
+
+    #[test]
+    fn encodes_tab_events() {
+        let mut tab = Tab::new(TabId(2), "https://a.b/");
+        tab.title = "A".into();
+        let event = Event::TabsChanged {
+            tabs: vec![tab.clone()],
+            active: Some(TabId(2)),
+        };
+        assert_eq!(
+            event.encode(),
+            r#"{"type":"TabsChanged","tabs":[{"id":2,"url":"https://a.b/","title":"A","favicon":null,"loading":false,"canGoBack":false,"canGoForward":false,"pinned":false,"audible":false,"muted":false}],"active":2}"#
+        );
+        assert!(
+            Event::TabUpdated { tab }
+                .encode()
+                .starts_with(r#"{"type":"TabUpdated","tab":{"id":2,"#)
+        );
+        assert_eq!(
+            Event::FocusAddressBar.encode(),
+            r#"{"type":"FocusAddressBar"}"#
         );
     }
 
