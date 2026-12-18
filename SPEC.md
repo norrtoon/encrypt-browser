@@ -37,15 +37,19 @@ Helper-процессы на macOS — отдельные bundle внутри `.
 - Интерфейс браузера (вкладки, адресная строка, панели, настройки, новая вкладка) — Svelte-приложение в **служебных вьюшках CEF**.
 - Страницы сайтов — в отдельных вьюшках.
 - Связь UI ⇄ ядро: JSON-сообщения через IPC CEF. Типы сообщений описаны в crate `ipc`.
-  - UI → ядро: команды (`OpenTab`, `Navigate`, `CloseTab` …)
-  - ядро → UI: события (`TabUpdated`, `LoadProgress` …)
+  - UI → ядро: команды (`NewTab`, `Navigate`, `CloseTab`, `ActivateTab`, `MoveTab` …)
+  - ядро → UI: события (`TabsChanged`, `TabUpdated`, `NavigationState` …)
 - **Страницы сайтов не имеют доступа к этому каналу.** Сообщения принимаются только от служебных вьюшек (проверка источника на стороне ядра).
 - Реализация (задание 0.3, подробности и обоснование в [docs/ipc.md](docs/ipc.md)):
   - интерфейс грузится по своей схеме `encrypt://ui/…` из `Encrypt.app/Contents/Resources/ui` (не `file://`: на нём не работают модули Vite и открыт доступ к диску); схема `STANDARD | SECURE | CORS_ENABLED | DISPLAY_ISOLATED`, на ответах CSP;
   - UI → ядро: мост `window.encryptIpc.send(json)` (ставится renderer-ом только в главный фрейм `encrypt://ui`) → process message → `UiClient`; ядро → UI: `execute_java_script` в служебной вьюшке;
   - у вьюшки сайта отдельный `Client` без обработки process messages; вьюшки не могут открыть страницы друг друга (`on_before_browse`);
-  - служебная вьюшка — Alloy style, полоса над вьюшкой сайта в общем `BoxLayout` окна (в окне Chrome style можно только одну Chrome-style BrowserView). Не overlay: на macOS overlay — отдельное дочернее окно без клавиатуры.
-- Полноэкранный режим: меню «Вид» (Cmd+Ctrl+F) в crate `platform`. Выход — как в Chrome, удержанием Esc (функция Chromium `PressAndHoldEscToExitBrowserFullscreen`), но порог 0,5 с вместо зашитых ~1,6 с: свой таймер в `EscHoldHandler` срабатывает раньше. Короткий Esc остаётся странице. Пока страница в полноэкранном режиме, полоса интерфейса скрыта. Подробности в [docs/fullscreen.md](docs/fullscreen.md).
+  - служебная вьюшка — Alloy style, полоса над вкладками в общем `BoxLayout` окна. Не overlay: на macOS overlay — отдельное дочернее окно без клавиатуры.
+- Вкладки (задание 1.1, [docs/tabs.md](docs/tabs.md)): модель в `core` (`tabs::Window`), каждая вкладка — своя **Alloy** BrowserView в окне Chrome style, видна только активная. Chrome-style вьюшка в окне может быть только одна и не заменяется, поэтому Chrome style для вкладок не подходит; окно оставлено Chrome style, чтобы при решении по расширениям в нём можно было держать одну Chrome-style вьюшку. Ссылки в новой вкладке открываются вкладками рядом с исходной, `window.open` с размерами — отдельным окном.
+- Новая вкладка и стартовая страница — `encrypt://newtab/` (страница из `ui/`, вход `ui/newtab.html`). Это вкладка сайта: моста IPC у неё нет. Вкладки сайтов не открывают `encrypt://ui`, `file:`, `chrome:` и другие служебные схемы, а `encrypt://newtab` — только в главном фрейме.
+- Сочетания вкладок: меню «Файл» и «Окно» в `platform` (Cmd+T, Cmd+W, Cmd+Shift+W, Ctrl+Tab), Cmd+1…9 и Ctrl+Tab ещё и в обработчике клавиш движка до страницы.
+- Язык: язык интерфейса Chromium и `Accept-Language` берутся из предпочитаемых языков macOS (`platform::preferred_languages`, выбор в `core::locale`), английский — запасной в конце Accept-Language. Выбор языка в настройках — этап 8.
+- Полноэкранный режим: меню «Вид» (Cmd+Ctrl+F) в crate `platform`. Окно выходит из него удержанием Esc 0,5 с (свой таймер движка), короткий Esc остаётся странице. Полноэкранная страница (видео) разворачивает окно на весь экран и прячет полосу интерфейса, короткий Esc её выводит. Это делает движок: у Alloy-вкладок нет логики Chrome. Подробности в [docs/fullscreen.md](docs/fullscreen.md).
 
 ### Стили окон CEF
 | | Chrome style | Alloy style |
@@ -54,7 +58,7 @@ Helper-процессы на macOS — отдельные bundle внутри `.
 | Свой интерфейс | ограничен | полный |
 | Off-screen (без окна) | нет | да |
 
-- Вкладки пользователя: стиль выбирается по итогам прототипа на этапе 0. Первое окно (задание 0.2) — Chrome style (`RuntimeStyle::DEFAULT`) на CEF Views, без панели Chrome.
+- Вкладки пользователя: Alloy style (задание 1.1, обоснование и путь к расширениям — [docs/tabs.md](docs/tabs.md)). Окно — Chrome style (`RuntimeStyle::DEFAULT`) на CEF Views, без панели Chrome.
 - Фоновые вкладки ИИ: Alloy style, off-screen.
 - **Открытый вопрос:** можно ли в Chrome style скрыть стандартную панель Chrome и сохранить работу расширений. Решается прототипом на этапе 0.
 

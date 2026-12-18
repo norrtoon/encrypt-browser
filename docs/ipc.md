@@ -1,4 +1,4 @@
-# IPC интерфейса и ядра (задание 0.3)
+# IPC интерфейса и ядра (задания 0.3 и 1.1)
 
 Как Svelte-интерфейс в служебной вьюшке общается с Rust-ядром и почему страницы сайтов не могут в этом участвовать. Требования: SPEC §3, правило 5 в CLAUDE.md.
 
@@ -6,13 +6,13 @@
 
 | Что | Как |
 |---|---|
-| Где живёт интерфейс | Отдельная BrowserView в стиле **Alloy**, полоса высотой 44 pt над вьюшкой сайта (Chrome style), в одной раскладке окна |
+| Где живёт интерфейс | Отдельная BrowserView в стиле **Alloy**, полоса высотой 76 pt (вкладки 32 + панель 44) над вкладками, в одной раскладке окна ([tabs.md](tabs.md)) |
 | Откуда грузится | Своя схема `encrypt://ui/…` → файлы `Encrypt.app/Contents/Resources/ui` (собранный `ui/dist`) |
 | UI → ядро | `window.encryptIpc.send(json)` → process message `encrypt.command` → `UiClient::on_process_message_received` |
 | Ядро → UI | `frame.execute_java_script("window.__encryptReceive(<json>)")` только в главном фрейме служебной вьюшки |
 | Типы | crate `ipc` (`Command`, `Event`), копия типов в `ui/src/chrome/ipc.ts` |
 
-Команды: `Back`, `Forward`, `Reload`, `Navigate { url }`. События: `NavigationState { url, title, canGoBack, canGoForward, loading }`, `FullscreenChanged { fullscreen, content }` ([docs/fullscreen.md](fullscreen.md)). Формат — JSON, тег `type`, поля события в camelCase.
+Команды (навигационные — для активной вкладки): `Back`, `Forward`, `Reload`, `Navigate { url }`, `NewTab { url? }`, `CloseTab { id }`, `ActivateTab { id }`, `MoveTab { id, index }`. События: `NavigationState { url, title, canGoBack, canGoForward, loading }` активной вкладки, `TabsChanged { tabs, active }`, `TabUpdated { tab }`, `FocusAddressBar`, `FullscreenChanged { fullscreen, content }` ([fullscreen.md](fullscreen.md)). Формат — JSON, тег `type`, поля событий в camelCase. Вкладки — [tabs.md](tabs.md).
 
 ## Почему так
 
@@ -25,7 +25,7 @@
 - `DISPLAY_ISOLATED` — страницы других схем не могут встроить `encrypt://` во фрейм и не могут сослаться на него;
 - обработчик (`engine/src/mac/scheme.rs`) отдаёт только файлы из папки UI: пути с `..` и абсолютные пути отклоняются, на каждый ответ ставится CSP `default-src 'self'; connect-src 'none'; frame-ancestors 'none' …` и `X-Content-Type-Options: nosniff`.
 
-**Раскладка.** В окне Chrome style может быть только одна Chrome-style BrowserView (у нас это сайт), остальные должны быть Alloy (`include/internal/cef_types_runtime.h`). Окно — вертикальный `BoxLayout`: вьюшка сайта добавляется первой (иначе CEF отказывается), полоса интерфейса — после неё и переставляется наверх (`reorder_child_view`). У полосы flex 0 и высота 44 из `UiViewDelegate::preferred_size`, у сайта flex 1. Важная деталь: размер с шириной 0 CEF считает пустым и подставляет размер по умолчанию, поэтому делегат возвращает ширину 1 (ширину всё равно задаёт `STRETCH`). Из-за этой детали в 0.3 казалось, что раскладка «не берёт размеры из делегатов», и полоса была сделана overlay. Это давало два бага: на macOS overlay — отдельное дочернее окно, которое закрывало заголовок окна и не могло получить клавиатуру (клик ставил курсор в адресную строку, а ввод уходил сайту). Теперь полоса — обычная часть окна, ввод, Cmd+C/V/A и переход фокуса между полосой и сайтом работают (проверено настоящими событиями мыши и клавиатуры).
+**Раскладка.** Окно — вертикальный `BoxLayout`: сверху полоса интерфейса (flex 0, высота из `UiViewDelegate::preferred_size`), под ней вьюшки вкладок (flex 1), из которых видна только активная. С 1.1 все вьюшки — Alloy ([tabs.md](tabs.md)); в 0.3 вьюшка сайта была Chrome style, и её нужно было добавлять в окно первой. Важная деталь: размер с шириной 0 CEF считает пустым и подставляет размер по умолчанию, поэтому делегат возвращает ширину 1 (ширину всё равно задаёт `STRETCH`). Из-за этой детали в 0.3 казалось, что раскладка «не берёт размеры из делегатов», и полоса была сделана overlay. Это давало два бага: на macOS overlay — отдельное дочернее окно, которое закрывало заголовок окна и не могло получить клавиатуру (клик ставил курсор в адресную строку, а ввод уходил сайту). Теперь полоса — обычная часть окна, ввод, Cmd+C/V/A и переход фокуса между полосой и сайтом работают (проверено настоящими событиями мыши и клавиатуры).
 
 **Кнопки окна macOS.** В cef-rs все методы `WindowDelegate` по умолчанию возвращают 0, а в C++ CEF по умолчанию `true` у `WithStandardWindowButtons`, `CanResize`, `CanMaximize` и `CanMinimize` (`cef_window_delegate.h`). Без явных переопределений окно было без «светофора», его нельзя было свернуть, развернуть или растянуть; `EncryptWindowDelegate` возвращает 1 во всех четырёх. Окно перетаскивается за стандартный заголовок.
 
@@ -36,17 +36,20 @@
 1. **Мост только у интерфейса.** Renderer ставит `window.encryptIpc` в `on_context_created` только для **главного фрейма** с адресом `encrypt://ui/…` (в debug-сборке ещё для адреса dev-сервера). Свойство read-only, non-enumerable, non-configurable: страница не может его подменить.
 2. **Разные `Client`.** У вьюшки сайта `SiteClient`, в нём `on_process_message_received` не переопределён: любое process message от сайта, даже от взломанного renderer, ядро не обрабатывает. Браузер-отправителя определяет главный процесс по фрейму, renderer его подделать не может.
 3. **Проверка отправителя в `UiClient`.** Команда принимается, только если сообщение пришло из renderer, отправитель — именно служебная вьюшка (по `identifier()`), фрейм главный и его адрес — страница интерфейса.
-4. **Вьюшки не меняются местами.** `SiteRequestHandler::on_before_browse` не даёт вьюшке сайта открыть `encrypt://ui` — ни переходом со страницы, ни редиректом, ни командой браузера. `UiRequestHandler` не даёт служебной вьюшке уйти с интерфейса.
-5. **Проверка содержимого.** `Command::decode` принимает только известные команды, лимит 64 КБ. Адрес для `Navigate` проходит `encrypt_core::normalize_user_url`: только `http(s)` и `about:blank`, а `javascript:`, `data:`, `file:`, `encrypt:` и прочие схемы отклоняются.
+4. **Вьюшки не меняются местами.** `SiteRequestHandler::on_before_browse` не даёт вкладке сайта открыть `encrypt://ui` — ни переходом со страницы, ни редиректом, ни командой браузера; страницу новой вкладки `encrypt://newtab` — только в главном фрейме и не редиректом, а `file:`, `chrome:` и другие служебные схемы — никогда ([tabs.md](tabs.md), «Безопасность»). У `encrypt://newtab` моста нет. `UiRequestHandler` не даёт служебной вьюшке уйти с интерфейса.
+5. **Проверка содержимого.** `Command::decode` принимает только известные команды, лимит 64 КБ. Команды с несуществующей вкладкой ничего не делают. Адрес для `Navigate` и `NewTab` проходит `encrypt_core::normalize_user_url`: только `http(s)` и `about:blank`, а `javascript:`, `data:`, `file:`, `encrypt:` и прочие схемы отклоняются.
 
 ### Как проверялось
 
 `scripts/ipc-smoke.mjs` — проверка через Chrome DevTools Protocol, без зависимостей:
 
 ```sh
-dist/Encrypt.app/Contents/MacOS/Encrypt --remote-debugging-port=9222 --profile-dir=/tmp/encrypt-smoke &
+dist/Encrypt.app/Contents/MacOS/Encrypt --remote-debugging-port=9222 --profile-dir=/tmp/encrypt-smoke \
+    --url=https://example.com &
 node scripts/ipc-smoke.mjs 9222
 ```
+
+С 1.1 стартовая страница — новая вкладка, поэтому нужен `--url`. Проверки вкладок и страницы новой вкладки — в [tabs.md](tabs.md).
 
 Результат на сборке задания 0.3 — 24 из 24 проверок прошли:
 - у интерфейса `encryptIpc.send` есть и не подменяется, у страницы сайта `typeof window.encryptIpc === 'undefined'`;
@@ -85,8 +88,8 @@ dist/Encrypt.app/Contents/MacOS/Encrypt --ui-dev-url=http://localhost:5173/
 ## Где что лежит
 
 - `crates/ipc/src/lib.rs` — типы и константы протокола
-- `crates/engine/src/mac/browser.rs` — окно и раскладка, `UiClient` / `SiteClient`, команды и события
+- `crates/engine/src/mac/browser.rs` — окно, раскладка и вкладки, `UiClient` / `SiteClient`, команды и события
 - `crates/engine/src/mac/renderer.rs` — мост в renderer
-- `crates/engine/src/mac/scheme.rs` — схема `encrypt://ui`
+- `crates/engine/src/mac/scheme.rs` — схема `encrypt://ui` и `encrypt://newtab`
 - `crates/engine/src/ui_url.rs` — что считается адресом интерфейса
-- `ui/src/chrome/ipc.ts`, `navigation.svelte.ts`, `Toolbar.svelte` — сторона интерфейса
+- `ui/src/chrome/ipc.ts`, `navigation.svelte.ts`, `tabs.svelte.ts`, `Toolbar.svelte`, `TabBar.svelte` — сторона интерфейса
