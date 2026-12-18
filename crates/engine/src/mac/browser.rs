@@ -30,6 +30,21 @@ const UI_BAR_HEIGHT: i32 = 44;
 /// ui/src/theme/theme.css, чтобы при старте не мигало белым.
 const UI_BACKGROUND: u32 = 0xFF18_181C;
 
+/// Сколько держать Esc, чтобы выйти из полноэкранного режима окна. У Chromium порог
+/// зашит в код (~1,6 с) и не настраивается; наш таймер срабатывает раньше, а подсказка
+/// Chrome «Press and hold Esc» остаётся верной (docs/fullscreen.md).
+const ESC_HOLD_MS: i64 = 500;
+
+/// Windows virtual key code клавиши Escape (`VKEY_ESCAPE`).
+const VK_ESCAPE: i32 = 0x1B;
+
+/// Shift, Control, Alt (Option) и Command в `cef_event_flags_t`
+/// (include/internal/cef_types_input.h). Esc с ними — другое сочетание.
+const MODIFIER_FLAGS: u32 = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 7);
+
+/// `EVENTFLAG_IS_REPEAT`: автоповтор зажатой клавиши.
+const REPEAT_FLAG: u32 = 1 << 13;
+
 /// Состояние навигации вкладки сайта для события `NavigationState`.
 #[derive(Default, Clone)]
 struct Navigation {
@@ -218,6 +233,78 @@ pub fn toggle_main_window_fullscreen() {
 /// Страница `browser` в полноэкранном режиме Fullscreen API (видео, элемент).
 fn is_content_fullscreen(browser: &Browser) -> bool {
     browser.host().is_some_and(|host| host.is_fullscreen() != 0)
+}
+
+/// Окно в полноэкранном режиме, а страница — нет: тогда Esc нужно держать.
+fn is_window_only_fullscreen() -> bool {
+    let (site, content) = {
+        let state = state();
+        (state.site.clone(), state.content_fullscreen)
+    };
+    !content
+        && !site.is_some_and(|site| is_content_fullscreen(&site))
+        && is_main_window_fullscreen()
+}
+
+thread_local! {
+    /// Номер текущего удержания Esc (растёт с каждым новым нажатием) и зажата ли
+    /// клавиша сейчас. Только UI-поток CEF.
+    static ESC_HOLD: std::cell::Cell<(u64, bool)> = const { std::cell::Cell::new((0, false)) };
+}
+
+wrap_task! {
+    struct EscHoldTask {
+        press: u64,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let (press, held) = ESC_HOLD.get();
+            if held && press == self.press && is_window_only_fullscreen()
+                && let Some(window) = main_window()
+            {
+                window.set_fullscreen(0);
+            }
+        }
+    }
+}
+
+// Удержание Esc для выхода из полноэкранного режима окна, для обеих вьюшек. Событие
+// не поглощаем: Chromium показывает свою подсказку и ведёт свой таймер, наш просто
+// срабатывает раньше. Короткий Esc по-прежнему уходит странице (закрыть диалог, выйти
+// из полноэкранного видео).
+wrap_input_handler! {
+    struct EscHoldHandler;
+
+    impl InputHandler {
+        fn on_pre_keyboard_event(
+            &self,
+            _browser: Option<&mut Browser>,
+            event: Option<&KeyboardInputEvent>,
+            _context: Option<&InputEventContext>,
+            _is_keyboard_shortcut: Option<&mut i32>,
+        ) -> i32 {
+            let Some(event) = event else {
+                return 0;
+            };
+            if event.windows_key_code != VK_ESCAPE {
+                return 0;
+            }
+            if event.type_ == KeyEventType::KEYUP {
+                let (press, _) = ESC_HOLD.get();
+                ESC_HOLD.set((press, false));
+            } else if event.type_ == KeyEventType::RAWKEYDOWN
+                && event.modifiers & (MODIFIER_FLAGS | REPEAT_FLAG) == 0
+                && is_window_only_fullscreen()
+            {
+                let press = ESC_HOLD.get().0.wrapping_add(1);
+                ESC_HOLD.set((press, true));
+                let mut task = EscHoldTask::new(press);
+                post_delayed_task(ThreadId::UI, Some(&mut task), ESC_HOLD_MS);
+            }
+            0
+        }
+    }
 }
 
 /// `cef::App` главного процесса.
@@ -539,6 +626,10 @@ wrap_client! {
             Some(UiRequestHandler::new())
         }
 
+        fn input_handler(&self) -> Option<InputHandler> {
+            Some(EscHoldHandler::new())
+        }
+
         fn on_process_message_received(
             &self,
             browser: Option<&mut Browser>,
@@ -661,6 +752,10 @@ wrap_client! {
 
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(SiteRequestHandler::new())
+        }
+
+        fn input_handler(&self) -> Option<InputHandler> {
+            Some(EscHoldHandler::new())
         }
 
         // on_process_message_received не переопределён: сообщения от страниц сайтов
