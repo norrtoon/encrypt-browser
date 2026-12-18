@@ -44,7 +44,7 @@ Helper-процессы на macOS — отдельные bundle внутри `.
   - интерфейс грузится по своей схеме `encrypt://ui/…` из `Encrypt.app/Contents/Resources/ui` (не `file://`: на нём не работают модули Vite и открыт доступ к диску); схема `STANDARD | SECURE | CORS_ENABLED | DISPLAY_ISOLATED`, на ответах CSP;
   - UI → ядро: мост `window.encryptIpc.send(json)` (ставится renderer-ом только в главный фрейм `encrypt://ui`) → process message → `UiClient`; ядро → UI: `execute_java_script` в служебной вьюшке;
   - у вьюшки сайта отдельный `Client` без обработки process messages; вьюшки не могут открыть страницы друг друга (`on_before_browse`);
-  - служебная вьюшка — Alloy style, overlay над вьюшкой сайта (в окне Chrome style можно только одну Chrome-style BrowserView, а обычная раскладка с ней не работает).
+  - служебная вьюшка — Alloy style, полоса над вьюшкой сайта в общем `BoxLayout` окна (в окне Chrome style можно только одну Chrome-style BrowserView). Не overlay: на macOS overlay — отдельное дочернее окно без клавиатуры.
 - Полноэкранный режим: меню «Вид» (Cmd+Ctrl+F) в crate `platform`, Esc через `CefInputHandler` в engine: сначала выход из полноэкранной страницы, потом, если Esc никто не отменил, из полноэкранного окна. Подробности и ограничения в [docs/fullscreen.md](docs/fullscreen.md).
 
 ### Стили окон CEF

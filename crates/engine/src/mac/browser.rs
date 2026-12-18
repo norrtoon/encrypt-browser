@@ -60,6 +60,10 @@ struct State {
     dev_origin: Option<String>,
     started_at: Option<Instant>,
     first_load_logged: bool,
+    /// Страница основной вьюшки сайта запросила полноэкранный режим (Fullscreen API).
+    /// `on_fullscreen_mode_change` приходит раньше, чем `host.is_fullscreen()` начинает
+    /// возвращать `true`, поэтому учитываем оба признака.
+    content_fullscreen: bool,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -76,6 +80,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     dev_origin: None,
     started_at: None,
     first_load_logged: false,
+    content_fullscreen: false,
 });
 
 fn state() -> std::sync::MutexGuard<'static, State> {
@@ -282,6 +287,27 @@ wrap_input_handler! {
     }
 }
 
+/// Функции Chromium, которые выключаем.
+///
+/// `PressAndHoldEscToExitBrowserFullscreen`: Chrome при входе окна в полноэкранный
+/// режим показывает свою английскую подсказку «press and hold Esc» и выходит по
+/// удержанию Esc. В Encrypt выход по Esc и подсказка свои (docs/fullscreen.md).
+const DISABLED_FEATURES: &[&str] = &["PressAndHoldEscToExitBrowserFullscreen"];
+
+/// Добавляет `features` к `--disable-features`, сохраняя уже заданные там значения.
+fn disable_features(command_line: &mut CommandLine, features: &[&str]) {
+    let name = CefString::from("disable-features");
+    let current = CefString::from(&command_line.switch_value(Some(&name))).to_string();
+    let mut list: Vec<&str> = current.split(',').filter(|item| !item.is_empty()).collect();
+    for feature in features {
+        if !list.contains(feature) {
+            list.push(feature);
+        }
+    }
+    command_line
+        .append_switch_with_value(Some(&name), Some(&CefString::from(list.join(",").as_str())));
+}
+
 /// `cef::App` главного процесса.
 pub fn new_app(config: &Config) -> App {
     let dev_origin = config.ui_dev_url.as_deref().and_then(origin_of);
@@ -315,6 +341,18 @@ wrap_app! {
     impl App {
         fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {
             scheme::register(registrar);
+        }
+
+        fn on_before_command_line_processing(
+            &self,
+            process_type: Option<&CefString>,
+            command_line: Option<&mut CommandLine>,
+        ) {
+            // Только главный процесс (process_type пустой).
+            let is_browser = process_type.is_none_or(|kind| kind.to_string().is_empty());
+            if let (true, Some(command_line)) = (is_browser, command_line) {
+                disable_features(command_line, DISABLED_FEATURES);
+            }
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -393,7 +431,6 @@ fn open_window(url: &str, ui_url: &str, title: &str, size: (i32, i32)) {
     let mut window_delegate = EncryptWindowDelegate::new(
         RefCell::new(ui_view),
         RefCell::new(site_view),
-        RefCell::new(None),
         title.to_owned(),
         size,
     );
@@ -405,7 +442,6 @@ wrap_window_delegate! {
         // `None` у всплывающих окон сайта: в них нет полосы интерфейса.
         ui_view: RefCell<Option<BrowserView>>,
         site_view: RefCell<Option<BrowserView>>,
-        ui_overlay: RefCell<Option<OverlayController>>,
         title: String,
         size: (i32, i32),
     }
@@ -413,17 +449,6 @@ wrap_window_delegate! {
     impl ViewDelegate {
         fn preferred_size(&self, _view: Option<&mut View>) -> Size {
             Size { width: self.size.0, height: self.size.1 }
-        }
-
-        fn on_layout_changed(&self, view: Option<&mut View>, new_bounds: Option<&Rect>) {
-            // Полоса интерфейса тянется по ширине окна при любом изменении размера
-            // и при входе в полноэкранный режим и выходе из него (меняется заголовок).
-            let window = view.and_then(|view| view.window());
-            if let (Some(overlay), Some(window), Some(bounds)) =
-                (self.ui_overlay.borrow().as_ref(), window, new_bounds)
-            {
-                place_ui_overlay(overlay, &window, bounds.width);
-            }
         }
     }
 
@@ -437,38 +462,29 @@ wrap_window_delegate! {
             if !self.title.is_empty() {
                 window.set_title(Some(&CefString::from(self.title.as_str())));
             }
-            // Раскладка. В окне Chrome style обычной раскладкой нельзя поставить вторую
-            // BrowserView рядом с Chrome-style вьюшкой сайта: CEF растягивает их на всё
-            // окно и не берёт размеры из делегатов. Поэтому, как cefclient
-            // (views_overlay_browser.cc):
-            // - сайт — единственный обычный дочерний элемент окна, с отступом сверху на
-            //   высоту полосы;
-            // - полоса интерфейса — overlay-вьюшка (Alloy) в этом отступе.
-            let has_ui = self.ui_view.borrow().is_some();
-            window.set_to_box_layout(Some(&BoxLayoutSettings {
+            // Раскладка: вертикальный BoxLayout, сверху полоса интерфейса фиксированной
+            // высоты (UiViewDelegate), под ней сайт на всё остальное место (flex 1).
+            // Вьюшку сайта (Chrome style) нужно добавить в окно первой, поэтому полоса
+            // добавляется после неё и переставляется наверх.
+            let layout = window.set_to_box_layout(Some(&BoxLayoutSettings {
                 horizontal: 0,
                 cross_axis_alignment: AxisAlignment::STRETCH,
-                default_flex: 1,
-                inside_border_insets: Insets {
-                    top: if has_ui { UI_BAR_HEIGHT } else { 0 },
-                    ..Default::default()
-                },
                 ..Default::default()
             }));
-            if let Some(site_view) = self.site_view.borrow().as_ref() {
-                window.add_child_view(Some(&mut View::from(site_view)));
+            let mut site = self.site_view.borrow().as_ref().map(View::from);
+            let mut ui = self.ui_view.borrow().as_ref().map(View::from);
+            if site.is_some() {
+                window.add_child_view(site.as_mut());
             }
-            // Overlay добавляется после вьюшки сайта (как в cefclient).
-            if let Some(ui_view) = self.ui_view.borrow().as_ref() {
-                let overlay = window.add_overlay_view(
-                    Some(&mut View::from(ui_view)),
-                    DockingMode::CUSTOM,
-                    1,
-                );
-                if let Some(overlay) = &overlay {
-                    place_ui_overlay(overlay, window, self.size.0);
+            if ui.is_some() {
+                window.add_child_view(ui.as_mut());
+                window.reorder_child_view(ui.as_mut(), 0);
+            }
+            if let Some(layout) = layout {
+                layout.set_flex_for_view(site.as_mut(), 1);
+                if ui.is_some() {
+                    layout.set_flex_for_view(ui.as_mut(), 0);
                 }
-                *self.ui_overlay.borrow_mut() = overlay;
             }
             if std::env::var_os("ENCRYPT_DEBUG_VIEWS").is_some() {
                 let mut task = DebugBoundsTask::new(
@@ -494,10 +510,11 @@ wrap_window_delegate! {
             if is_completed == 0 || self.ui_view.borrow().is_none() {
                 return;
             }
-            let content = state()
-                .site
-                .clone()
-                .is_some_and(|site| is_content_fullscreen(&site));
+            let (site, flag) = {
+                let state = state();
+                (state.site.clone(), state.content_fullscreen)
+            };
+            let content = flag || site.is_some_and(|site| is_content_fullscreen(&site));
             send_to_ui(&Event::FullscreenChanged {
                 fullscreen: window.is_fullscreen() != 0,
                 content,
@@ -505,7 +522,6 @@ wrap_window_delegate! {
         }
 
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
-            *self.ui_overlay.borrow_mut() = None;
             *self.ui_view.borrow_mut() = None;
             *self.site_view.borrow_mut() = None;
         }
@@ -546,27 +562,25 @@ wrap_window_delegate! {
     }
 }
 
-/// Ставит полосу интерфейса в верхний отступ клиентской области окна шириной `width`.
-///
-/// На macOS overlay — отдельное дочернее окно, и его координаты CEF считает от верха
-/// рамки окна, а не от клиентской области. С `y: 0` полоса закрывала стандартный
-/// заголовок с кнопками окна, поэтому сдвигаем её на высоту заголовка (в полноэкранном
-/// режиме заголовка нет, сдвиг 0).
-fn place_ui_overlay(overlay: &OverlayController, window: &Window, width: i32) {
-    let titlebar = (window.client_area_bounds_in_screen().y - window.bounds().y).max(0);
-    overlay.set_bounds(Some(&Rect {
-        x: 0,
-        y: titlebar,
-        width,
-        height: UI_BAR_HEIGHT,
-    }));
-    overlay.set_visible(1);
-}
-
 wrap_browser_view_delegate! {
     struct UiViewDelegate {}
 
-    impl ViewDelegate {}
+    impl ViewDelegate {
+        // Высота полосы фиксирована, ширину задаёт раскладка (STRETCH). Ширина 1, а не 0:
+        // размер с нулевой шириной CEF считает пустым и подставляет размер по умолчанию
+        // (вьюшка растягивалась на всё окно).
+        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
+            Size { width: 1, height: UI_BAR_HEIGHT }
+        }
+
+        fn minimum_size(&self, _view: Option<&mut View>) -> Size {
+            Size { width: 1, height: UI_BAR_HEIGHT }
+        }
+
+        fn maximum_size(&self, _view: Option<&mut View>) -> Size {
+            Size { width: 1, height: UI_BAR_HEIGHT }
+        }
+    }
 
     impl BrowserViewDelegate {
         fn browser_runtime_style(&self) -> RuntimeStyle {
@@ -593,7 +607,6 @@ wrap_browser_view_delegate! {
             let mut delegate = EncryptWindowDelegate::new(
                 RefCell::new(None),
                 RefCell::new(popup_browser_view.cloned()),
-                RefCell::new(None),
                 String::new(),
                 self.size,
             );
@@ -797,6 +810,12 @@ wrap_display_handler! {
             }
             state().navigation.title = title.map(CefString::to_string).unwrap_or_default();
             push_navigation_state();
+        }
+
+        fn on_fullscreen_mode_change(&self, browser: Option<&mut Browser>, fullscreen: i32) {
+            if is_main_site(browser) {
+                state().content_fullscreen = fullscreen != 0;
+            }
         }
     }
 }

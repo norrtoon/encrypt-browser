@@ -6,7 +6,7 @@
 
 | Что | Как |
 |---|---|
-| Где живёт интерфейс | Отдельная BrowserView в стиле **Alloy**, overlay высотой 44 pt над вьюшкой сайта (Chrome style) |
+| Где живёт интерфейс | Отдельная BrowserView в стиле **Alloy**, полоса высотой 44 pt над вьюшкой сайта (Chrome style), в одной раскладке окна |
 | Откуда грузится | Своя схема `encrypt://ui/…` → файлы `Encrypt.app/Contents/Resources/ui` (собранный `ui/dist`) |
 | UI → ядро | `window.encryptIpc.send(json)` → process message `encrypt.command` → `UiClient::on_process_message_received` |
 | Ядро → UI | `frame.execute_java_script("window.__encryptReceive(<json>)")` только в главном фрейме служебной вьюшки |
@@ -25,9 +25,9 @@
 - `DISPLAY_ISOLATED` — страницы других схем не могут встроить `encrypt://` во фрейм и не могут сослаться на него;
 - обработчик (`engine/src/mac/scheme.rs`) отдаёт только файлы из папки UI: пути с `..` и абсолютные пути отклоняются, на каждый ответ ставится CSP `default-src 'self'; connect-src 'none'; frame-ancestors 'none' …` и `X-Content-Type-Options: nosniff`.
 
-**Overlay, а не обычная раскладка.** В окне Chrome style может быть только одна Chrome-style BrowserView (у нас это сайт), остальные должны быть Alloy (`include/internal/cef_types_runtime.h`). При обычной раскладке `BoxLayout` CEF оборачивает вьюшку сайта в свой контейнер, не учитывает размеры из делегатов BrowserView и не даёт вложить Chrome-style вьюшку в `Panel`. Поэтому сделано как в cefclient (`views_overlay_browser.cc`): вьюшка сайта — единственный дочерний элемент окна с отступом сверху 44 pt, полоса интерфейса — overlay (`add_overlay_view`, `DockingMode::CUSTOM`) в этом отступе. Её границы пересчитываются в `on_layout_changed`, то есть при любом изменении размера окна. Константа `RUNTIME_STYLE` (стиль сайта) не менялась.
+**Раскладка.** В окне Chrome style может быть только одна Chrome-style BrowserView (у нас это сайт), остальные должны быть Alloy (`include/internal/cef_types_runtime.h`). Окно — вертикальный `BoxLayout`: вьюшка сайта добавляется первой (иначе CEF отказывается), полоса интерфейса — после неё и переставляется наверх (`reorder_child_view`). У полосы flex 0 и высота 44 из `UiViewDelegate::preferred_size`, у сайта flex 1. Важная деталь: размер с шириной 0 CEF считает пустым и подставляет размер по умолчанию, поэтому делегат возвращает ширину 1 (ширину всё равно задаёт `STRETCH`). Из-за этой детали в 0.3 казалось, что раскладка «не берёт размеры из делегатов», и полоса была сделана overlay. Это давало два бага: на macOS overlay — отдельное дочернее окно, которое закрывало заголовок окна и не могло получить клавиатуру (клик ставил курсор в адресную строку, а ввод уходил сайту). Теперь полоса — обычная часть окна, ввод, Cmd+C/V/A и переход фокуса между полосой и сайтом работают (проверено настоящими событиями мыши и клавиатуры).
 
-**Заголовок окна и кнопки macOS.** На macOS overlay — отдельное дочернее `NSWindow`, и CEF считает его координаты от верха рамки окна, а не от клиентской области. С `y: 0` полоса закрывала заголовок окна, поэтому `place_ui_overlay` сдвигает её на высоту заголовка: `client_area_bounds_in_screen().y - bounds().y`, в полноэкранном режиме это 0. Кроме того, в cef-rs все методы `WindowDelegate` по умолчанию возвращают 0, а в C++ CEF по умолчанию `true` у `WithStandardWindowButtons`, `CanResize`, `CanMaximize` и `CanMinimize` (`cef_window_delegate.h`). Без явных переопределений окно получалось без «светофора», его нельзя было свернуть, развернуть или растянуть. Поэтому `EncryptWindowDelegate` возвращает 1 во всех четырёх методах. Окно перетаскивается за стандартный заголовок. Перетаскивать за пустую часть полосы интерфейса пока нельзя: overlay — отдельное окно, и draggable regions окна на него не действуют (cefclient тоже помечает overlay как неперетаскиваемую область).
+**Кнопки окна macOS.** В cef-rs все методы `WindowDelegate` по умолчанию возвращают 0, а в C++ CEF по умолчанию `true` у `WithStandardWindowButtons`, `CanResize`, `CanMaximize` и `CanMinimize` (`cef_window_delegate.h`). Без явных переопределений окно было без «светофора», его нельзя было свернуть, развернуть или растянуть; `EncryptWindowDelegate` возвращает 1 во всех четырёх. Окно перетаскивается за стандартный заголовок.
 
 ## Изоляция: почему сайт не может отправить команду
 
@@ -85,7 +85,7 @@ dist/Encrypt.app/Contents/MacOS/Encrypt --ui-dev-url=http://localhost:5173/
 ## Где что лежит
 
 - `crates/ipc/src/lib.rs` — типы и константы протокола
-- `crates/engine/src/mac/browser.rs` — окно, overlay, `UiClient` / `SiteClient`, команды и события
+- `crates/engine/src/mac/browser.rs` — окно и раскладка, `UiClient` / `SiteClient`, команды и события
 - `crates/engine/src/mac/renderer.rs` — мост в renderer
 - `crates/engine/src/mac/scheme.rs` — схема `encrypt://ui`
 - `crates/engine/src/ui_url.rs` — что считается адресом интерфейса
