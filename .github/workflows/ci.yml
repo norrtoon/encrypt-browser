@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Новый push в ту же ветку/PR отменяет устаревший прогон (экономит минуты macOS).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, test)
+    # macOS (Apple Silicon): crates platform/engine — macOS-специфичные.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # Версия Rust и компоненты берутся из rust-toolchain.toml;
+      # rustup уже есть на раннере; без аргументов он ставит toolchain из файла.
+      - name: Install toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo fmt
+        run: cargo fmt --all --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace
+
+      # TODO (после задания 0.2): скачивание CEF (с кэшем по версии CEF)
+      # и сборка Encrypt.app скриптом из scripts/, затем проверка, что бандл собран.
+
+  ui:
+    name: UI (check, build)
+    # UI не зависит от ОС, Linux-раннер дешевле.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
