@@ -9,10 +9,15 @@ initTheme()
 const target = document.getElementById('app')
 if (!target) throw new Error('#app not found')
 
-// Превью тем только в режиме разработки: npm run dev → /#theme. В сборку не попадает.
-if (import.meta.env.DEV && location.hash === '#theme') {
+// Превью только в режиме разработки: npm run dev → /#theme, /#tabs. В сборку не попадают.
+const route = location.hash.split('?')[0]
+if (import.meta.env.DEV && route === '#theme') {
   void import('./theme/preview/ThemePreview.svelte').then(({ default: ThemePreview }) =>
     mount(ThemePreview, { target }),
+  )
+} else if (import.meta.env.DEV && route === '#tabs') {
+  void import('./chrome/mockup/preview/TabsPreview.svelte').then(({ default: TabsPreview }) =>
+    mount(TabsPreview, { target }),
   )
 } else {
   mount(App, { target })
