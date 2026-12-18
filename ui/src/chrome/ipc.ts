@@ -9,11 +9,31 @@
  * Механизм и проверки безопасности описаны в docs/ipc.md.
  */
 
+/** Вкладка, как её присылает ядро (`encrypt_core::tabs::Tab`). */
+export interface TabInfo {
+  id: number
+  /** Адрес; на странице новой вкладки пустой. */
+  url: string
+  title: string
+  favicon: string | null
+  loading: boolean
+  canGoBack: boolean
+  canGoForward: boolean
+  pinned: boolean
+  audible: boolean
+  muted: boolean
+}
+
+/** Навигационные команды относятся к активной вкладке. */
 export type Command =
   | { type: 'Back' }
   | { type: 'Forward' }
   | { type: 'Reload' }
   | { type: 'Navigate'; url: string }
+  | { type: 'NewTab'; url?: string }
+  | { type: 'CloseTab'; id: number }
+  | { type: 'ActivateTab'; id: number }
+  | { type: 'MoveTab'; id: number; index: number }
 
 export type IpcEvent =
   | {
@@ -31,6 +51,15 @@ export type IpcEvent =
       fullscreen: boolean
       content: boolean
     }
+  | {
+      /** Полный список вкладок по порядку и активная вкладка. */
+      type: 'TabsChanged'
+      tabs: TabInfo[]
+      active: number | null
+    }
+  | { type: 'TabUpdated'; tab: TabInfo }
+  /** Поставить фокус в адресную строку (новая вкладка). */
+  | { type: 'FocusAddressBar' }
 
 interface Bridge {
   send(json: string): void

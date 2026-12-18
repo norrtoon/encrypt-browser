@@ -1,6 +1,7 @@
 <script lang="ts">
   // Полоса навигации: назад / вперёд / обновить, адресная строка, индикатор загрузки.
   // Минимальный вид: финальный дизайн делает дизайн-чат (макет в ./mockup).
+  import { onEvent } from './ipc'
   import { command, navigation } from './navigation.svelte'
 
   // Контуры 16×16, обводка 1.5 — как иконки макета (mockup/icons.ts).
@@ -13,6 +14,13 @@
   let input: HTMLInputElement | undefined = $state()
   let editing = $state(false)
   let draft = $state('')
+
+  // Ядро просит фокус в адресной строке (новая вкладка, Cmd+T).
+  $effect(() =>
+    onEvent((event) => {
+      if (event.type === 'FocusAddressBar') input?.focus()
+    }),
+  )
 
   // Пока пользователь не редактирует, строка показывает адрес страницы.
   const shown = $derived(editing ? draft : navigation.url)
@@ -115,7 +123,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    height: 44px; /* = UI_BAR_HEIGHT в crates/engine/src/mac/browser.rs */
+    height: 44px; /* панель навигации: 44 из UI_BAR_HEIGHT в crates/engine/src/mac/browser.rs */
     padding: 0 var(--space-2);
     background: var(--surface);
     border-bottom: 1px solid var(--border);
