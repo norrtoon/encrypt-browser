@@ -322,10 +322,14 @@ wrap_window_delegate! {
             Size { width: self.size.0, height: self.size.1 }
         }
 
-        fn on_layout_changed(&self, _view: Option<&mut View>, new_bounds: Option<&Rect>) {
-            // Полоса интерфейса тянется по ширине окна при любом изменении размера.
-            if let (Some(overlay), Some(bounds)) = (self.ui_overlay.borrow().as_ref(), new_bounds) {
-                place_ui_overlay(overlay, bounds.width);
+        fn on_layout_changed(&self, view: Option<&mut View>, new_bounds: Option<&Rect>) {
+            // Полоса интерфейса тянется по ширине окна при любом изменении размера
+            // и при входе в полноэкранный режим и выходе из него (меняется заголовок).
+            let window = view.and_then(|view| view.window());
+            if let (Some(overlay), Some(window), Some(bounds)) =
+                (self.ui_overlay.borrow().as_ref(), window, new_bounds)
+            {
+                place_ui_overlay(overlay, &window, bounds.width);
             }
         }
     }
@@ -369,7 +373,7 @@ wrap_window_delegate! {
                     1,
                 );
                 if let Some(overlay) = &overlay {
-                    place_ui_overlay(overlay, self.size.0);
+                    place_ui_overlay(overlay, window, self.size.0);
                 }
                 *self.ui_overlay.borrow_mut() = overlay;
             }
@@ -404,14 +408,40 @@ wrap_window_delegate! {
         fn window_runtime_style(&self) -> RuntimeStyle {
             RUNTIME_STYLE
         }
+
+        // Значения по умолчанию в cef-rs — нули (`Default::default()`), а в C++ CEF —
+        // true (cef_window_delegate.h). Без этих методов окно получалось без кнопок
+        // закрыть/свернуть/развернуть, его нельзя было свернуть, развернуть и
+        // растянуть.
+        fn with_standard_window_buttons(&self, _window: Option<&mut Window>) -> i32 {
+            1
+        }
+
+        fn can_resize(&self, _window: Option<&mut Window>) -> i32 {
+            1
+        }
+
+        fn can_maximize(&self, _window: Option<&mut Window>) -> i32 {
+            1
+        }
+
+        fn can_minimize(&self, _window: Option<&mut Window>) -> i32 {
+            1
+        }
     }
 }
 
-/// Ставит полосу интерфейса в верхний отступ окна шириной `width`.
-fn place_ui_overlay(overlay: &OverlayController, width: i32) {
+/// Ставит полосу интерфейса в верхний отступ клиентской области окна шириной `width`.
+///
+/// На macOS overlay — отдельное дочернее окно, и его координаты CEF считает от верха
+/// рамки окна, а не от клиентской области. С `y: 0` полоса закрывала стандартный
+/// заголовок с кнопками окна, поэтому сдвигаем её на высоту заголовка (в полноэкранном
+/// режиме заголовка нет, сдвиг 0).
+fn place_ui_overlay(overlay: &OverlayController, window: &Window, width: i32) {
+    let titlebar = (window.client_area_bounds_in_screen().y - window.bounds().y).max(0);
     overlay.set_bounds(Some(&Rect {
         x: 0,
-        y: 0,
+        y: titlebar,
         width,
         height: UI_BAR_HEIGHT,
     }));
