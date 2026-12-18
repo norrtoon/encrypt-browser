@@ -48,7 +48,7 @@ Helper-процессы на macOS — отдельные bundle внутри `.
 | Свой интерфейс | ограничен | полный |
 | Off-screen (без окна) | нет | да |
 
-- Вкладки пользователя: стиль выбирается по итогам прототипа на этапе 0.
+- Вкладки пользователя: стиль выбирается по итогам прототипа на этапе 0. Первое окно (задание 0.2) — Chrome style (`RuntimeStyle::DEFAULT`) на CEF Views, без панели Chrome.
 - Фоновые вкладки ИИ: Alloy style, off-screen.
 - **Открытый вопрос:** можно ли в Chrome style скрыть стандартную панель Chrome и сохранить работу расширений. Решается прототипом на этапе 0.
 
@@ -87,6 +87,8 @@ encrypt/
 4. `import`, `search`, `adblock`, `passwords`, `ai-providers` не зависят от `engine`, их можно разрабатывать и тестировать без CEF.
 
 Правила 1, 3 и 4 (с учётом транзитивных зависимостей) проверяет тест `crates/app/tests/dependency_rules.rs`.
+
+Уточнение к правилу 2: подкласс `NSApplication` с протоколами CEF (`CefAppProtocol` и др.) лежит в `engine/src/mac/`, потому что реализует типы из cef-rs. Весь прочий macOS-код (меню, пути профиля) — в `platform`. cef-rs подключён к `engine` только для macOS: на других ОС `engine` собирается как заглушка, CI на Linux не качает CEF.
 
 ## 5. Данные
 
@@ -170,7 +172,9 @@ encrypt/
 
 ## 10. Сборка и релиз
 
-- `scripts/` скачивает нужную версию CEF (`download-cef` из cef-rs)
+- `scripts/download-cef.sh` скачивает версию CEF, которую требует crate `cef` (через `export-cef-dir` из cef-rs), в `third_party/cef/` (не в git). Путь задан в `.cargo/config.toml` (`CEF_PATH`).
+- `scripts/build-app.sh` собирает `dist/Encrypt.app`: главный бинарник, один бинарник `encrypt-helper`, разложенный в 5 helper-bundle (`Encrypt Helper`, `(GPU)`, `(Renderer)`, `(Plugin)`, `(Alerts)`), фреймворк CEF, `Info.plist` из `resources/mac/`, ad-hoc подпись. Утилита `bundle-cef-app` из cef-rs не используется: она собирает только debug и требует `.xib` (нужен полный Xcode).
+- Для сборки нужны Xcode Command Line Tools, cmake и ninja (cef-dll-sys собирает `libcef_dll_wrapper`). Полный Xcode не нужен.
 - Одна команда собирает Rust + UI и раскладывает их в `Encrypt.app` с helper-процессами
 - Релиз: подпись Developer ID, нотаризация Apple, автообновление (обязательно: Chromium регулярно закрывает уязвимости)
 
@@ -178,6 +182,6 @@ encrypt/
 
 - [ ] Chrome style: можно ли сделать свой интерфейс с работающими расширениями (этап 0)
 - [ ] Установка расширений из Chrome Web Store или только из файлов (этап 0)
-- [ ] Какую версию CEF / cef-rs берём на старте (этап 0, по crates.io)
+- [x] Версия CEF / cef-rs (18.12.2026): crate `cef` **158.1.1+158.0.7** = CEF 158.0.7 (Chromium 158.0.8127.108, канал stable). Зафиксирована точно (`=158.1.1`) в корневом `Cargo.toml`; обновление — отдельной задачей со сверкой API
 - [ ] Механизм автообновления (этап 9)
 - [x] GitHub: приватный репозиторий `norrtoon/encrypt-browser` (имя `encrypt` занято старым проектом пользователя)

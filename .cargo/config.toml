@@ -1,0 +1,4 @@
+# Где cef-dll-sys ищет CEF (SPEC §10). Скачивается scripts/download-cef.sh;
+# если папки нет, build.rs cef-dll-sys скачает ту же версию сам.
+[env]
+CEF_PATH = { value = "third_party/cef", relative = true }

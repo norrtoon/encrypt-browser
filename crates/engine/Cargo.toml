@@ -11,5 +11,17 @@ publish = false
 encrypt-core.workspace = true
 encrypt-platform.workspace = true
 
+# cef-rs подключается только здесь (SPEC §4, правило 1) и пока только на macOS:
+# на других ОС engine собирается без CEF (заглушка), чтобы CI на Linux не качал CEF.
+[target.'cfg(target_os = "macos")'.dependencies]
+cef.workspace = true
+objc2.workspace = true
+objc2-foundation = { workspace = true, features = ["NSObject"] }
+objc2-app-kit = { workspace = true, features = [
+    "NSApplication",
+    "NSEvent",
+    "NSResponder",
+] }
+
 [lints]
 workspace = true

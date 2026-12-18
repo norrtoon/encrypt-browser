@@ -1,7 +1,85 @@
-//! Обёртка над cef-rs (единственное место, где используется cef-rs).
+//! Обёртка над cef-rs: запуск CEF, окно, браузер, завершение.
 //!
-//! Заглушка: модуль появится на следующих этапах (см. PLAN.md).
+//! Единственный crate, который знает про CEF (SPEC §4, правило 1). Остальной код
+//! работает с [`Config`], [`run`] и [`run_subprocess`].
 
-// Связи между crates заданы заранее по SPEC §4; уберутся, когда появится реальный код.
+use std::fmt;
+use std::path::PathBuf;
+use std::time::Instant;
+
+// Связь задана заранее по SPEC §4; уберётся, когда появится реальный код.
 use encrypt_core as _;
-use encrypt_platform as _;
+
+#[cfg(target_os = "macos")]
+mod mac;
+
+/// Параметры запуска браузера.
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// Имя приложения: заголовок меню, имя по умолчанию для окна.
+    pub app_name: String,
+    /// Адрес, который открывается в первом окне.
+    pub start_url: String,
+    /// Размер окна в точках.
+    pub window_size: (i32, i32),
+    /// Папка для кэша и данных CEF. `None` — CEF выберет сам (не рекомендуется).
+    pub cache_dir: Option<PathBuf>,
+    /// Момент запуска процесса: от него считается время до окна и до загрузки страницы.
+    pub started_at: Instant,
+}
+
+/// Ошибка запуска движка.
+#[derive(Debug)]
+pub enum Error {
+    /// Не удалось загрузить `Chromium Embedded Framework.framework`.
+    LoadFramework,
+    /// Не удалось разобрать аргументы командной строки.
+    CommandLine,
+    /// `cef_initialize` вернул ошибку.
+    Initialize,
+    /// На этой ОС движок пока не реализован.
+    Unsupported,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Error::LoadFramework => "cannot load Chromium Embedded Framework",
+            Error::CommandLine => "cannot parse command line arguments",
+            Error::Initialize => "CEF initialization failed",
+            Error::Unsupported => "engine is not implemented for this OS yet",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Запускает главный процесс браузера: инициализирует CEF, открывает окно с
+/// `config.start_url` и крутит цикл событий, пока не закроются все окна.
+///
+/// Вызывать из `main` главного процесса, в главном потоке, до любых обращений к AppKit.
+pub fn run(config: Config) -> Result<(), Error> {
+    #[cfg(target_os = "macos")]
+    {
+        mac::run(config)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = config;
+        Err(Error::Unsupported)
+    }
+}
+
+/// Точка входа helper-процессов CEF (Renderer, GPU, Plugin, Alerts).
+///
+/// Возвращает код выхода процесса.
+pub fn run_subprocess() -> i32 {
+    #[cfg(target_os = "macos")]
+    {
+        mac::run_subprocess()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        1
+    }
+}

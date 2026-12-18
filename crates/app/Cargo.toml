@@ -11,6 +11,12 @@ publish = false
 name = "encrypt"
 path = "src/main.rs"
 
+# Один бинарник для всех helper-процессов CEF (Renderer, GPU, Plugin, Alerts):
+# scripts/build-app.sh кладёт его копии в Encrypt.app/Contents/Frameworks.
+[[bin]]
+name = "encrypt-helper"
+path = "src/bin/helper.rs"
+
 [dependencies]
 encrypt-core.workspace = true
 encrypt-ipc.workspace = true

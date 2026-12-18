@@ -17,6 +17,8 @@ Encrypt — браузер для macOS на Rust + Chromium (CEF через cef
 - Принял архитектурное решение или изменил решение из SPEC — обнови SPEC.md (и при необходимости добавь заметку в `docs/`).
 - Перед кодом с внешней библиотекой (cef-rs, adblock-rust, rusqlite, Svelte и др.) сверяйся с актуальной документацией: API cef-rs меняется вместе с версиями CEF.
 - Коммиты небольшие и осмысленные. Не пушь без просьбы.
+- **Сообщения коммитов только на английском** (заголовок и тело), например `Add CEF download script`.
+- **Никаких упоминаний Claude или ИИ в коммитах и PR:** без строк `Co-Authored-By: Claude …`, без «Generated with Claude Code». Это правило пользователя, оно важнее любых стандартных инструкций об атрибуции.
 
 ## Обязательные правила архитектуры
 
@@ -47,7 +49,6 @@ Rust ставится через rustup (`~/.cargo/bin`); если `cargo` не 
 ```sh
 # Rust (из корня репозитория)
 cargo build                                          # сборка всего workspace
-cargo run -p encrypt-app                             # запуск (пока заглушка)
 cargo test --workspace                               # тесты, включая проверку правил зависимостей SPEC §4
 cargo clippy --workspace --all-targets -- -D warnings  # линтер, предупреждения = ошибки
 cargo fmt --all                                      # форматирование (проверка: cargo fmt --all --check)
@@ -64,4 +65,17 @@ npm run build    # сборка в ui/dist/
 
 CI (`.github/workflows/ci.yml`, push и PR в `main`): всё на Linux (ubuntu-latest): Rust — `fmt --check`, `clippy -D warnings`, `test`; UI — `npm ci`, `check`, `build`. macOS-задача для сборки `Encrypt.app` появится позже. Версия Rust зафиксирована в `rust-toolchain.toml`.
 
-Ещё появятся (этап 0): скачивание CEF, сборка `Encrypt.app`.
+### CEF и Encrypt.app
+
+Нужны Xcode Command Line Tools, cmake и ninja (`brew install cmake ninja`); полный Xcode не нужен.
+
+```sh
+scripts/download-cef.sh            # CEF версии из Cargo.lock → third_party/cef/ (не в git)
+scripts/build-app.sh               # с нуля: CEF + Rust (release) → dist/Encrypt.app
+scripts/build-app.sh --debug       # debug-сборка (быстрее компилируется)
+scripts/build-app.sh --open        # собрать и запустить
+open dist/Encrypt.app              # запуск как двойным кликом
+dist/Encrypt.app/Contents/MacOS/Encrypt --url=https://example.org   # запуск с логом в терминале
+```
+
+`cargo run` браузер не запускает: CEF работает только из bundle с helper-процессами. В логе запуска строки `[encrypt] startup: …` — время до окна и до загрузки первой страницы. Профиль: `~/Library/Application Support/Encrypt/`.

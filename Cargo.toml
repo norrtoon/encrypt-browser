@@ -6,7 +6,7 @@ default-members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "UNLICENSED"
 
 [workspace.dependencies]
@@ -22,6 +22,14 @@ encrypt-engine = { path = "crates/engine" }
 encrypt-ai-providers = { path = "crates/ai-providers" }
 encrypt-ai-tools = { path = "crates/ai-tools" }
 encrypt-mcp = { path = "crates/mcp" }
+
+# CEF (SPEC §1, §11). Подключается только в crates/engine (SPEC §4).
+# Версия зафиксирована точно: API cef-rs меняется вместе с версией CEF.
+# 158.1.1 = CEF 158.0.7 (полная версия crate: 158.1.1+158.0.7, см. Cargo.lock).
+cef = { version = "=158.1.1", default-features = false, features = ["sandbox"] }
+objc2 = "0.6.3"
+objc2-foundation = "0.3.2"
+objc2-app-kit = { version = "0.3.2", default-features = false }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

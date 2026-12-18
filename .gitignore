@@ -7,8 +7,8 @@ node_modules/
 *.local
 *.log
 
-# Скачанный CEF (задание 0.2)
-/third_party/cef/
+# Скачанный CEF и утилиты для него (scripts/download-cef.sh)
+/third_party/
 
 # Собранные приложения
 *.app/
