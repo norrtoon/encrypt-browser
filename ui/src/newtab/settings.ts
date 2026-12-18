@@ -32,7 +32,7 @@ export function defaultSettings(): NewTabSettings {
     engine: DEFAULT_ENGINE,
     showSites: true,
     sites: DEFAULT_SITES.map((s) => ({ ...s })),
-    wallpaper: 'none',
+    wallpaper: 'aurora',
   }
 }
 

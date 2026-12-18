@@ -17,13 +17,9 @@ export const MAX_SITES = 8
 
 export const DEFAULT_SITES: readonly Site[] = [
   { id: 'youtube', title: 'YouTube', url: 'https://www.youtube.com/', color: '#ff0033' },
-  { id: 'wikipedia', title: 'Википедия', url: 'https://ru.wikipedia.org/', color: '#54595d' },
   { id: 'github', title: 'GitHub', url: 'https://github.com/', color: '#24292f' },
   { id: 'gmail', title: 'Gmail', url: 'https://mail.google.com/', color: '#ea4335' },
-  { id: 'telegram', title: 'Telegram', url: 'https://web.telegram.org/', color: '#229ed9' },
-  { id: 'habr', title: 'Хабр', url: 'https://habr.com/', color: '#65a3be' },
   { id: 'reddit', title: 'Reddit', url: 'https://www.reddit.com/', color: '#ff4500' },
-  { id: 'maps', title: 'Карты', url: 'https://www.google.com/maps', color: '#34a853' },
 ]
 
 export function hostOf(url: string): string {
@@ -68,3 +64,12 @@ export function inkOn(color: string): string {
 
 let counter = 0
 export const newSiteId = () => `s${Date.now().toString(36)}${(++counter).toString(36)}`
+
+/**
+ * Число колонок сетки для `tiles` плиток (вместе с «Добавить»): до 5 — один ряд,
+ * больше — два ровных ряда (6 → 3+3, 7 → 4+3, 8 → 4+4), без одинокой плитки внизу.
+ */
+export function gridColumns(tiles: number): number {
+  if (tiles <= 0) return 1
+  return tiles <= 5 ? tiles : Math.ceil(tiles / 2)
+}

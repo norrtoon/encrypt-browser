@@ -3,7 +3,7 @@
   import Icon from '../chrome/mockup/Icon.svelte'
   import { dismiss } from './dismiss'
   import SiteDialog from './SiteDialog.svelte'
-  import { DEFAULT_SITES, hostOf, inkOn, letterOf, MAX_SITES, newSiteId, tileColor, type Site } from './sites'
+  import { DEFAULT_SITES, gridColumns, hostOf, inkOn, letterOf, MAX_SITES, newSiteId, tileColor, type Site } from './sites'
 
   let { sites, onchange }: { sites: Site[]; onchange: (sites: Site[]) => void } = $props()
 
@@ -42,7 +42,7 @@
       </div>
     </div>
   {:else}
-    <ul class="grid">
+    <ul class="grid" style:--cols={gridColumns(sites.length + (sites.length < MAX_SITES ? 1 : 0))}>
       {#each sites as site (site.id)}
         {@const color = tileColor(site)}
         <li class="item" class:menu-open={menuFor === site.id}>
@@ -106,7 +106,8 @@
 
   .grid {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(var(--cols), minmax(0, 112px));
+    justify-content: center;
     gap: var(--space-2);
     margin: 0;
     padding: 0;

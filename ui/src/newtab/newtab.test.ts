@@ -4,7 +4,7 @@ import { AA, computeScheme, PALETTES, type ResolvedMode } from '../theme/palette
 import { destination, engineById, ENGINES, searchUrl } from './engines'
 import { resolveInput } from './input'
 import { defaultSettings, parseSettings, themeFromQuery } from './settings'
-import { colorFromHost, DEFAULT_SITES, inkOn, letterOf, MAX_SITES, titleFromUrl } from './sites'
+import { colorFromHost, DEFAULT_SITES, gridColumns, inkOn, letterOf, MAX_SITES, titleFromUrl } from './sites'
 import { GRADIENT_SPOTS, gradientContrast, MIN_VEIL, statsFromPixels, veilAlpha } from './wallpaper'
 
 const MODES: ResolvedMode[] = ['dark', 'light']
@@ -130,6 +130,17 @@ describe('настройки', () => {
 })
 
 describe('сайты', () => {
+  test('по умолчанию 4 сайта, обои «Сияние», Google', () => {
+    expect(DEFAULT_SITES.map((s) => s.title)).toEqual(['YouTube', 'GitHub', 'Gmail', 'Reddit'])
+    const d = parseSettings(null)
+    expect(d.wallpaper).toBe('aurora')
+    expect(d.engine).toBe('google')
+  })
+
+  test('сетка: один ряд до 5 плиток, дальше два ровных ряда', () => {
+    expect([1, 4, 5, 6, 7, 8].map(gridColumns)).toEqual([1, 4, 5, 3, 4, 4])
+  })
+
   test('набор по умолчанию: не больше 8, https', () => {
     expect(DEFAULT_SITES.length).toBeLessThanOrEqual(MAX_SITES)
     for (const s of DEFAULT_SITES) expect(resolveInput(s.url)).toEqual({ kind: 'url', url: s.url })

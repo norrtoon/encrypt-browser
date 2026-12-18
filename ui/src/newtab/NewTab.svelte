@@ -92,7 +92,7 @@
 
 <div class="page" class:on-wallpaper={onWallpaper}>
   <main>
-    <h1 class="visually-hidden">Новая вкладка</h1>
+    <h1 class="wordmark">Encrypt</h1>
     <SearchBox {engine} onengine={(id) => update({ engine: id })} ongo={go} />
     {#if settings.showSites}
       <SiteGrid sites={settings.sites} onchange={(sites) => update({ sites })} />
@@ -134,14 +134,26 @@
 
   main {
     display: grid;
-    align-content: start;
+    /* Название, поиск и плитки вместе по центру экрана. */
+    align-content: center;
     justify-items: center;
     gap: var(--space-8);
     width: 100%;
     max-width: 600px;
     margin: 0 auto;
-    /* Поиск чуть выше центра, как принято. */
-    padding-top: max(var(--space-8), 26vh);
+    /* Небольшой сдвиг вверх: оптический центр выше геометрического. */
+    padding-bottom: 6vh;
+  }
+
+  .wordmark {
+    margin: 0 0 calc(var(--space-2) * -1);
+    font-family: var(--font-display);
+    font-size: 34px;
+    font-weight: 300;
+    letter-spacing: -0.01em;
+    line-height: 1;
+    color: var(--text);
+    user-select: none;
   }
 
   .settings-btn {
@@ -193,18 +205,9 @@
     background: var(--surface);
   }
 
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
   @media (max-height: 560px) {
     main {
-      padding-top: var(--space-8);
+      padding-bottom: 0;
     }
   }
 </style>
