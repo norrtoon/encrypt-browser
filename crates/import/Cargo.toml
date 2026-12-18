@@ -11,5 +11,13 @@ publish = false
 encrypt-core.workspace = true
 encrypt-storage.workspace = true
 
+# SQLite со встроенной библиотекой: одинаково собирается на macOS и Linux (CI).
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+serde_json = "1"
+# Только блочный формат LZ4 (mozLz4), без frame и unsafe-декодера.
+lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-decode", "safe-encode"] }
+# Временная папка для копий баз браузеров (оригинал держит браузер).
+tempfile = "3"
+
 [lints]
 workspace = true
