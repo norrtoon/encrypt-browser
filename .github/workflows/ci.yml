@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [main]
 
-# Новый push в ту же ветку/PR отменяет устаревший прогон (экономит минуты macOS).
+# Новый push в ту же ветку/PR отменяет устаревший прогон (экономит минуты).
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -21,8 +21,8 @@ env:
 jobs:
   rust:
     name: Rust (fmt, clippy, test)
-    # macOS (Apple Silicon): crates platform/engine — macOS-специфичные.
-    runs-on: macos-latest
+    # Linux ради экономии бесплатных минут: в приватном репо macOS расходует их ~в 10 раз быстрее.
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -46,8 +46,11 @@ jobs:
       - name: cargo test
         run: cargo test --workspace
 
-      # TODO (после задания 0.2): скачивание CEF (с кэшем по версии CEF)
-      # и сборка Encrypt.app скриптом из scripts/, затем проверка, что бандл собран.
+  # TODO (после задания 0.2): отдельная задача на macos-latest для сборки Encrypt.app
+  # (скачивание CEF с кэшем по версии + скрипт из scripts/ + проверка бандла).
+  # Запускать только на push в main или вручную, чтобы не тратить минуты macOS на каждый PR:
+  #   on: workflow_dispatch (добавить в `on:` выше)
+  #   if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
 
   ui:
     name: UI (check, build)

@@ -62,6 +62,6 @@ npm run build    # сборка в ui/dist/
 
 Пакеты называются `encrypt-<папка>` (например, `crates/core` → `encrypt-core`, в коде `encrypt_core`): имя `core` конфликтует со стандартным crate. Правила зависимостей SPEC §4 проверяет тест `crates/app/tests/dependency_rules.rs`.
 
-CI (`.github/workflows/ci.yml`, push и PR в `main`): Rust на macOS — `fmt --check`, `clippy -D warnings`, `test`; UI на Linux — `npm ci`, `check`, `build`. Версия Rust зафиксирована в `rust-toolchain.toml`.
+CI (`.github/workflows/ci.yml`, push и PR в `main`): всё на Linux (ubuntu-latest): Rust — `fmt --check`, `clippy -D warnings`, `test`; UI — `npm ci`, `check`, `build`. macOS-задача для сборки `Encrypt.app` появится позже. Версия Rust зафиксирована в `rust-toolchain.toml`.
 
 Ещё появятся (этап 0): скачивание CEF, сборка `Encrypt.app`.
