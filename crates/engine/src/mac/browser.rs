@@ -30,13 +30,6 @@ const UI_BAR_HEIGHT: i32 = 44;
 /// ui/src/theme/theme.css, чтобы при старте не мигало белым.
 const UI_BACKGROUND: u32 = 0xFF18_181C;
 
-/// Windows virtual key code клавиши Escape (`VKEY_ESCAPE`).
-const VK_ESCAPE: i32 = 0x1B;
-
-/// Shift, Control, Alt (Option) и Command в `cef_event_flags_t`
-/// (include/internal/cef_types_input.h). Esc с ними — другое сочетание.
-const MODIFIER_FLAGS: u32 = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 7);
-
 /// Состояние навигации вкладки сайта для события `NavigationState`.
 #[derive(Default, Clone)]
 struct Navigation {
@@ -227,87 +220,6 @@ fn is_content_fullscreen(browser: &Browser) -> bool {
     browser.host().is_some_and(|host| host.is_fullscreen() != 0)
 }
 
-/// Esc без модификаторов: только нажатие, не отпускание.
-fn is_plain_escape(event: &KeyboardInputEvent) -> bool {
-    event.type_ == KeyEventType::RAWKEYDOWN
-        && event.windows_key_code == VK_ESCAPE
-        && event.modifiers & MODIFIER_FLAGS == 0
-}
-
-// Esc и полноэкранный режим (docs/fullscreen.md), для обеих вьюшек:
-// 1. страница в полноэкранном режиме Fullscreen API → Esc выводит из него только
-//    страницу, окно остаётся как было (`on_pre_keyboard_event`, до renderer: как в
-//    Chromium, страница этот Esc не перехватывает);
-// 2. страница или адресная строка отменили keydown → `on_keyboard_event` не
-//    вызывается, ничего не делаем;
-// 3. иначе, если окно в системном полноэкранном режиме → выход из него.
-wrap_input_handler! {
-    struct EscapeHandler;
-
-    impl InputHandler {
-        fn on_pre_keyboard_event(
-            &self,
-            browser: Option<&mut Browser>,
-            event: Option<&KeyboardInputEvent>,
-            _context: Option<&InputEventContext>,
-            _is_keyboard_shortcut: Option<&mut i32>,
-        ) -> i32 {
-            let (Some(browser), Some(event)) = (browser, event) else {
-                return 0;
-            };
-            if !is_plain_escape(event) || !is_content_fullscreen(browser) {
-                return 0;
-            }
-            if let Some(host) = browser.host() {
-                host.exit_fullscreen(1);
-            }
-            1
-        }
-
-        fn on_keyboard_event(
-            &self,
-            browser: Option<&mut Browser>,
-            event: Option<&KeyboardInputEvent>,
-            _context: Option<&InputEventContext>,
-        ) -> i32 {
-            if !event.is_some_and(is_plain_escape) {
-                return 0;
-            }
-            let window = browser_view_get_for_browser(browser)
-                .and_then(|view| view.window())
-                .or_else(main_window);
-            match window {
-                Some(window) if window.is_fullscreen() != 0 => {
-                    window.set_fullscreen(0);
-                    1
-                }
-                _ => 0,
-            }
-        }
-    }
-}
-
-/// Функции Chromium, которые выключаем.
-///
-/// `PressAndHoldEscToExitBrowserFullscreen`: Chrome при входе окна в полноэкранный
-/// режим показывает свою английскую подсказку «press and hold Esc» и выходит по
-/// удержанию Esc. В Encrypt выход по Esc и подсказка свои (docs/fullscreen.md).
-const DISABLED_FEATURES: &[&str] = &["PressAndHoldEscToExitBrowserFullscreen"];
-
-/// Добавляет `features` к `--disable-features`, сохраняя уже заданные там значения.
-fn disable_features(command_line: &mut CommandLine, features: &[&str]) {
-    let name = CefString::from("disable-features");
-    let current = CefString::from(&command_line.switch_value(Some(&name))).to_string();
-    let mut list: Vec<&str> = current.split(',').filter(|item| !item.is_empty()).collect();
-    for feature in features {
-        if !list.contains(feature) {
-            list.push(feature);
-        }
-    }
-    command_line
-        .append_switch_with_value(Some(&name), Some(&CefString::from(list.join(",").as_str())));
-}
-
 /// `cef::App` главного процесса.
 pub fn new_app(config: &Config) -> App {
     let dev_origin = config.ui_dev_url.as_deref().and_then(origin_of);
@@ -341,18 +253,6 @@ wrap_app! {
     impl App {
         fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {
             scheme::register(registrar);
-        }
-
-        fn on_before_command_line_processing(
-            &self,
-            process_type: Option<&CefString>,
-            command_line: Option<&mut CommandLine>,
-        ) {
-            // Только главный процесс (process_type пустой).
-            let is_browser = process_type.is_none_or(|kind| kind.to_string().is_empty());
-            if let (true, Some(command_line)) = (is_browser, command_line) {
-                disable_features(command_line, DISABLED_FEATURES);
-            }
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -639,10 +539,6 @@ wrap_client! {
             Some(UiRequestHandler::new())
         }
 
-        fn input_handler(&self) -> Option<InputHandler> {
-            Some(EscapeHandler::new())
-        }
-
         fn on_process_message_received(
             &self,
             browser: Option<&mut Browser>,
@@ -767,10 +663,6 @@ wrap_client! {
             Some(SiteRequestHandler::new())
         }
 
-        fn input_handler(&self) -> Option<InputHandler> {
-            Some(EscapeHandler::new())
-        }
-
         // on_process_message_received не переопределён: сообщения от страниц сайтов
         // не обрабатываются вообще.
     }
@@ -813,8 +705,18 @@ wrap_display_handler! {
         }
 
         fn on_fullscreen_mode_change(&self, browser: Option<&mut Browser>, fullscreen: i32) {
-            if is_main_site(browser) {
-                state().content_fullscreen = fullscreen != 0;
+            if !is_main_site(browser) {
+                return;
+            }
+            let ui = {
+                let mut state = state();
+                state.content_fullscreen = fullscreen != 0;
+                state.ui.clone()
+            };
+            // Полноэкранная страница (видео, Fullscreen API) занимает всё окно: полосу
+            // интерфейса прячем, раскладка отдаёт её место сайту.
+            if let Some(view) = browser_view_get_for_browser(ui.clone().as_mut()) {
+                view.set_visible(i32::from(fullscreen == 0));
             }
         }
     }

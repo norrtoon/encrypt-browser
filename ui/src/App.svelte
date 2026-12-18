@@ -4,7 +4,6 @@
 </script>
 
 <Toolbar />
-<!-- FullscreenHint выключен: накладывается на подсказку Chrome (docs/fullscreen.md). -->
 
 <style>
   /* Вьюшка ровно по высоте полосы: прокрутка не нужна. */
