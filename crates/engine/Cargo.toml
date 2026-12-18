@@ -1,0 +1,15 @@
+[package]
+name = "encrypt-engine"
+description = "Обёртка над cef-rs (единственное место, где используется cef-rs)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+encrypt-core.workspace = true
+encrypt-platform.workspace = true
+
+[lints]
+workspace = true

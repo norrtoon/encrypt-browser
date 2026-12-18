@@ -1,0 +1,29 @@
+[package]
+name = "encrypt-app"
+description = "Точка входа Encrypt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "encrypt"
+path = "src/main.rs"
+
+[dependencies]
+encrypt-core.workspace = true
+encrypt-ipc.workspace = true
+encrypt-platform.workspace = true
+encrypt-storage.workspace = true
+encrypt-search.workspace = true
+encrypt-import.workspace = true
+encrypt-passwords.workspace = true
+encrypt-adblock.workspace = true
+encrypt-engine.workspace = true
+encrypt-ai-providers.workspace = true
+encrypt-ai-tools.workspace = true
+encrypt-mcp.workspace = true
+
+[lints]
+workspace = true

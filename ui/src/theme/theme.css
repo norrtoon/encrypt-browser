@@ -1,0 +1,67 @@
+/*
+ * Тема Encrypt: только CSS-переменные (SPEC §9).
+ * Смена палитры = замена значений переменных, без перезагрузки.
+ * По умолчанию: глубокий фиолетовый акцент, тёмный графитовый фон.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Акцент */
+  --accent: #8b5cf6;
+  --accent-hover: #9d74f8;
+  --accent-active: #7c3aed;
+  --accent-soft: rgb(139 92 246 / 0.16);
+  --on-accent: #ffffff;
+
+  /* Цвет ИИ (рамка и значок ✦), отдельно от акцента */
+  --ai: #c084fc;
+
+  /* Поверхности (графит) */
+  --bg: #16161a;
+  --surface: #1e1e23;
+  --surface-raised: #26262d;
+  --border: #33333c;
+
+  /* Текст */
+  --text: #ececf1;
+  --text-muted: #a0a0ab;
+
+  /* Типографика и форма */
+  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  --radius: 8px;
+
+  /* Движение: одна кривая на весь интерфейс, 120–200 мс (SPEC §8) */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 120ms;
+  --duration: 160ms;
+  --duration-slow: 200ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration: 0ms;
+    --duration-slow: 0ms;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  height: 100%;
+}

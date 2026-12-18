@@ -1,0 +1,15 @@
+[package]
+name = "encrypt-passwords"
+description = "Пароли: Keychain, автозаполнение, генератор, CSV"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+encrypt-core.workspace = true
+encrypt-platform.workspace = true
+
+[lints]
+workspace = true

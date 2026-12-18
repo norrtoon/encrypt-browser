@@ -1,0 +1,20 @@
+# Rust
+/target/
+
+# UI
+node_modules/
+/ui/dist/
+*.local
+*.log
+
+# Скачанный CEF (задание 0.2)
+/third_party/cef/
+
+# Собранные приложения
+*.app/
+/dist/
+
+# macOS и редакторы
+.DS_Store
+.idea/
+.vscode/
