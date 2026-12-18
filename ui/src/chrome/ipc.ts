@@ -15,14 +15,22 @@ export type Command =
   | { type: 'Reload' }
   | { type: 'Navigate'; url: string }
 
-export type IpcEvent = {
-  type: 'NavigationState'
-  url: string
-  title: string
-  canGoBack: boolean
-  canGoForward: boolean
-  loading: boolean
-}
+export type IpcEvent =
+  | {
+      type: 'NavigationState'
+      url: string
+      title: string
+      canGoBack: boolean
+      canGoForward: boolean
+      loading: boolean
+    }
+  | {
+      /** Окно вошло в полноэкранный режим или вышло из него. `content` — режим
+       *  запросила страница (видео, Fullscreen API). */
+      type: 'FullscreenChanged'
+      fullscreen: boolean
+      content: boolean
+    }
 
 interface Bridge {
   send(json: string): void

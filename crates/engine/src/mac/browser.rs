@@ -30,6 +30,13 @@ const UI_BAR_HEIGHT: i32 = 44;
 /// ui/src/theme/theme.css, чтобы при старте не мигало белым.
 const UI_BACKGROUND: u32 = 0xFF18_181C;
 
+/// Windows virtual key code клавиши Escape (`VKEY_ESCAPE`).
+const VK_ESCAPE: i32 = 0x1B;
+
+/// Shift, Control, Alt (Option) и Command в `cef_event_flags_t`
+/// (include/internal/cef_types_input.h). Esc с ними — другое сочетание.
+const MODIFIER_FLAGS: u32 = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 7);
+
 /// Состояние навигации вкладки сайта для события `NavigationState`.
 #[derive(Default, Clone)]
 struct Navigation {
@@ -142,19 +149,21 @@ wrap_task! {
 
 /// Отправляет интерфейсу текущее состояние навигации сайта.
 fn push_navigation_state() {
-    let (ui, navigation) = {
-        let state = state();
-        (state.ui.clone(), state.navigation.clone())
-    };
-    let Some(frame) = ui.and_then(|ui| ui.main_frame()) else {
-        return;
-    };
-    let event = Event::NavigationState {
+    let navigation = state().navigation.clone();
+    send_to_ui(&Event::NavigationState {
         url: navigation.url,
         title: navigation.title,
         can_go_back: navigation.can_go_back,
         can_go_forward: navigation.can_go_forward,
         loading: navigation.loading,
+    });
+}
+
+/// Отправляет событие служебной вьюшке интерфейса.
+fn send_to_ui(event: &Event) {
+    let ui = state().ui.clone();
+    let Some(frame) = ui.and_then(|ui| ui.main_frame()) else {
+        return;
     };
     // JSON — корректное выражение JS, строки в нём экранированы serde_json.
     let code = format!(
@@ -184,6 +193,90 @@ fn handle_command(command: Command) {
             };
             if let Some(frame) = site.main_frame() {
                 frame.load_url(Some(&CefString::from(url.as_str())));
+            }
+        }
+    }
+}
+
+/// Главное окно: окно основной вьюшки сайта.
+fn main_window() -> Option<Window> {
+    let mut site = state().site.clone()?;
+    browser_view_get_for_browser(Some(&mut site))?.window()
+}
+
+/// Главное окно в полноэкранном режиме (для текста пункта меню «Вид»).
+pub fn is_main_window_fullscreen() -> bool {
+    main_window().is_some_and(|window| window.is_fullscreen() != 0)
+}
+
+/// Входит в полноэкранный режим главного окна или выходит из него (меню «Вид»,
+/// Cmd+Ctrl+F).
+pub fn toggle_main_window_fullscreen() {
+    if let Some(window) = main_window() {
+        window.set_fullscreen(i32::from(window.is_fullscreen() == 0));
+    }
+}
+
+/// Страница `browser` в полноэкранном режиме Fullscreen API (видео, элемент).
+fn is_content_fullscreen(browser: &Browser) -> bool {
+    browser.host().is_some_and(|host| host.is_fullscreen() != 0)
+}
+
+/// Esc без модификаторов: только нажатие, не отпускание.
+fn is_plain_escape(event: &KeyboardInputEvent) -> bool {
+    event.type_ == KeyEventType::RAWKEYDOWN
+        && event.windows_key_code == VK_ESCAPE
+        && event.modifiers & MODIFIER_FLAGS == 0
+}
+
+// Esc и полноэкранный режим (docs/fullscreen.md), для обеих вьюшек:
+// 1. страница в полноэкранном режиме Fullscreen API → Esc выводит из него только
+//    страницу, окно остаётся как было (`on_pre_keyboard_event`, до renderer: как в
+//    Chromium, страница этот Esc не перехватывает);
+// 2. страница или адресная строка отменили keydown → `on_keyboard_event` не
+//    вызывается, ничего не делаем;
+// 3. иначе, если окно в системном полноэкранном режиме → выход из него.
+wrap_input_handler! {
+    struct EscapeHandler;
+
+    impl InputHandler {
+        fn on_pre_keyboard_event(
+            &self,
+            browser: Option<&mut Browser>,
+            event: Option<&KeyboardInputEvent>,
+            _context: Option<&InputEventContext>,
+            _is_keyboard_shortcut: Option<&mut i32>,
+        ) -> i32 {
+            let (Some(browser), Some(event)) = (browser, event) else {
+                return 0;
+            };
+            if !is_plain_escape(event) || !is_content_fullscreen(browser) {
+                return 0;
+            }
+            if let Some(host) = browser.host() {
+                host.exit_fullscreen(1);
+            }
+            1
+        }
+
+        fn on_keyboard_event(
+            &self,
+            browser: Option<&mut Browser>,
+            event: Option<&KeyboardInputEvent>,
+            _context: Option<&InputEventContext>,
+        ) -> i32 {
+            if !event.is_some_and(is_plain_escape) {
+                return 0;
+            }
+            let window = browser_view_get_for_browser(browser)
+                .and_then(|view| view.window())
+                .or_else(main_window);
+            match window {
+                Some(window) if window.is_fullscreen() != 0 => {
+                    window.set_fullscreen(0);
+                    1
+                }
+                _ => 0,
             }
         }
     }
@@ -389,6 +482,28 @@ wrap_window_delegate! {
             log_startup("window shown");
         }
 
+        fn on_window_fullscreen_transition(
+            &self,
+            window: Option<&mut Window>,
+            is_completed: i32,
+        ) {
+            // Сообщаем интерфейсу о главном окне, когда переход закончился.
+            let Some(window) = window else {
+                return;
+            };
+            if is_completed == 0 || self.ui_view.borrow().is_none() {
+                return;
+            }
+            let content = state()
+                .site
+                .clone()
+                .is_some_and(|site| is_content_fullscreen(&site));
+            send_to_ui(&Event::FullscreenChanged {
+                fullscreen: window.is_fullscreen() != 0,
+                content,
+            });
+        }
+
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
             *self.ui_overlay.borrow_mut() = None;
             *self.ui_view.borrow_mut() = None;
@@ -509,6 +624,10 @@ wrap_client! {
 
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(UiRequestHandler::new())
+        }
+
+        fn input_handler(&self) -> Option<InputHandler> {
+            Some(EscapeHandler::new())
         }
 
         fn on_process_message_received(
@@ -633,6 +752,10 @@ wrap_client! {
 
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(SiteRequestHandler::new())
+        }
+
+        fn input_handler(&self) -> Option<InputHandler> {
+            Some(EscapeHandler::new())
         }
 
         // on_process_message_received не переопределён: сообщения от страниц сайтов

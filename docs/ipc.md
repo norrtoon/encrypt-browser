@@ -12,7 +12,7 @@
 | Ядро → UI | `frame.execute_java_script("window.__encryptReceive(<json>)")` только в главном фрейме служебной вьюшки |
 | Типы | crate `ipc` (`Command`, `Event`), копия типов в `ui/src/chrome/ipc.ts` |
 
-Команды: `Back`, `Forward`, `Reload`, `Navigate { url }`. Событие: `NavigationState { url, title, canGoBack, canGoForward, loading }`. Формат — JSON, тег `type`, поля события в camelCase.
+Команды: `Back`, `Forward`, `Reload`, `Navigate { url }`. События: `NavigationState { url, title, canGoBack, canGoForward, loading }`, `FullscreenChanged { fullscreen, content }` ([docs/fullscreen.md](fullscreen.md)). Формат — JSON, тег `type`, поля события в camelCase.
 
 ## Почему так
 

@@ -34,6 +34,9 @@
       if (url) command({ type: 'Navigate', url })
       input?.blur()
     } else if (event.key === 'Escape') {
+      // Esc здесь только отменяет ввод. preventDefault помечает событие обработанным,
+      // и ядро не выводит окно из полноэкранного режима (docs/fullscreen.md).
+      event.preventDefault()
       draft = navigation.url
       input?.blur()
     }

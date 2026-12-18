@@ -50,6 +50,10 @@ pub enum Event {
         can_go_forward: bool,
         loading: bool,
     },
+    /// Окно вошло в полноэкранный режим или вышло из него (после завершения перехода).
+    /// `content` — полноэкранный режим запросила страница (видео, Fullscreen API);
+    /// тогда подсказку о выходе показывает Chromium, а не интерфейс.
+    FullscreenChanged { fullscreen: bool, content: bool },
 }
 
 /// Ошибка разбора сообщения от UI.
@@ -150,6 +154,18 @@ mod tests {
         assert_eq!(
             event.encode(),
             r#"{"type":"NavigationState","url":"https://example.com/","title":"Example \"Domain\"","canGoBack":true,"canGoForward":false,"loading":false}"#
+        );
+    }
+
+    #[test]
+    fn encodes_fullscreen_changed() {
+        let event = Event::FullscreenChanged {
+            fullscreen: true,
+            content: false,
+        };
+        assert_eq!(
+            event.encode(),
+            r#"{"type":"FullscreenChanged","fullscreen":true,"content":false}"#
         );
     }
 

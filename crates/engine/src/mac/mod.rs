@@ -68,7 +68,13 @@ pub fn run(config: Config) -> Result<(), Error> {
         return Err(Error::Initialize);
     }
 
-    encrypt_platform::macos::install_main_menu(&config.app_name);
+    encrypt_platform::macos::install_main_menu(
+        &config.app_name,
+        encrypt_platform::macos::FullscreenActions {
+            is_fullscreen: Box::new(browser::is_main_window_fullscreen),
+            toggle: Box::new(browser::toggle_main_window_fullscreen),
+        },
+    );
 
     run_message_loop();
     shutdown();
