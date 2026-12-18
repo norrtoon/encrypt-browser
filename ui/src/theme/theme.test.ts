@@ -60,11 +60,17 @@ describe('готовые палитры', () => {
     }
   }
 
-  test('фиолетовая палитра остаётся у фирменного #8B5CF6', () => {
-    const fill = rgbToOklch(computeScheme(PALETTES[0], 'dark').accent.fill)
-    const seed = rgbToOklch(parseHex('#8b5cf6'))
-    expect(Math.abs(fill.l - seed.l)).toBeLessThan(0.03)
-    expect(hueDistance(fill.h, seed.h)).toBeLessThan(2)
+  test('фиолетовая палитра: заливка ровно #8B5CF6 с белым текстом в обоих режимах', () => {
+    for (const mode of MODES) {
+      const t = tokensFor({ ...DEFAULT_THEME, palette: 'violet' }, mode)
+      expect(t['--accent']).toBe('#8b5cf6')
+      expect(t['--on-accent']).toBe('#ffffff')
+    }
+  })
+
+  test('точный цвет — только у фиолетовой палитры, остальные подгоняются под AA', () => {
+    expect(PALETTES.filter((p) => p.exactAccent).map((p) => p.id)).toEqual(['violet'])
+    expect(computeScheme({ accent: '#8b5cf6' }, 'dark').accent.fill).not.toEqual(parseHex('#8b5cf6'))
   })
 })
 

@@ -18,6 +18,7 @@ import {
   type PaletteId,
   type ResolvedMode,
   type Scheme,
+  type SchemeInput,
   type Tokens,
 } from './palette'
 
@@ -66,10 +67,10 @@ let appliedKeys: string[] = []
 const listeners = new Set<Listener>()
 
 /** Входные цвета схемы для настроек: свой акцент или готовая палитра. */
-export function schemeInput(s: Pick<ThemeSettings, 'palette' | 'customAccent'>): { accent: string; accent2?: string } {
+export function schemeInput(s: Pick<ThemeSettings, 'palette' | 'customAccent'>): SchemeInput {
   if (s.customAccent) return { accent: s.customAccent }
   const preset = PALETTES.find((p) => p.id === s.palette) ?? PALETTES[0]
-  return { accent: preset.accent, accent2: preset.accent2 }
+  return { accent: preset.accent, accent2: preset.accent2, exactAccent: preset.exactAccent }
 }
 
 /** Токены для любых настроек и режима, без применения. Нужны превью и тестам. */

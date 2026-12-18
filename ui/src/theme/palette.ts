@@ -29,10 +29,16 @@ export interface PalettePreset {
   accent: string
   /** Второй цвет градиента акцента. */
   accent2: string
+  /**
+   * Заливка — ровно этот цвет, без подгонки под контраст (решение пользователя для
+   * фирменного #8B5CF6: белый текст на нём 4.23:1 вместо 4.5:1). Hover, active и
+   * цвет акцента для текста по-прежнему держат AA.
+   */
+  exactAccent?: boolean
 }
 
 export const PALETTES: readonly PalettePreset[] = [
-  { id: 'violet', name: 'Фиолетовая', accent: '#8b5cf6', accent2: '#6366f1' },
+  { id: 'violet', name: 'Фиолетовая', accent: '#8b5cf6', accent2: '#6366f1', exactAccent: true },
   { id: 'emerald', name: 'Изумрудная', accent: '#10b981', accent2: '#14b8a6' },
   { id: 'blue', name: 'Синяя', accent: '#3b82f6', accent2: '#0ea5e9' },
   { id: 'amber', name: 'Янтарная', accent: '#f59e0b', accent2: '#f97316' },
@@ -45,6 +51,11 @@ export const DEFAULT_PALETTE: PaletteId = 'violet'
 export const AA = 4.5
 /** WCAG AAA: для основного текста. */
 export const AAA = 7
+/**
+ * Нижняя граница для точного фирменного цвета (exactAccent): исключение из AA,
+ * принятое пользователем. Порог защищает от того, чтобы оно незаметно ухудшилось.
+ */
+export const EXACT_ACCENT_MIN = 4.2
 
 /** Для своего акцента второй цвет градиента — тот же цвет со сдвигом тона. */
 const ACCENT2_HUE_SHIFT = -18
@@ -165,6 +176,8 @@ export interface Role {
   text: Rgb
   softAlpha: number
   softHoverAlpha: number
+  /** Заливка взята без подгонки под контраст (см. PalettePreset.exactAccent). */
+  exact: boolean
 }
 
 const SOFT_ALPHA = { dark: 0.18, light: 0.12 }
@@ -172,7 +185,7 @@ const SOFT_HOVER_ALPHA = { dark: 0.26, light: 0.18 }
 /** Насколько можно затемнить заливку ради белого текста, прежде чем предпочесть тёмный. */
 const MAX_WHITE_SHIFT = 0.1
 
-function deriveRole(seed: Oklch, n: Neutrals, mode: ResolvedMode): Role {
+function deriveRole(seed: Oklch, n: Neutrals, mode: ResolvedMode, exact = false): Role {
   // Слишком светлую или тёмную заливку не отличить от фона: держим её в среднем диапазоне.
   const base: Oklch = { ...seed, l: Math.min(0.86, Math.max(0.4, seed.l)) }
   const ink = oklchToRgb({ l: 0.2, c: Math.min(0.04, seed.c), h: seed.h })
@@ -181,8 +194,11 @@ function deriveRole(seed: Oklch, n: Neutrals, mode: ResolvedMode): Role {
   const forWhite = solveLightness(base, [WHITE], AA, -1)
   const forInk = solveLightness(base, [ink], AA, 1)
   const whiteShift = base.l - forWhite.l
-  const useWhite = whiteShift <= MAX_WHITE_SHIFT || whiteShift <= forInk.l - base.l
-  const fillLch = useWhite ? forWhite : forInk
+  // Для точного цвета белый текст сохраняется, пока держит порог исключения.
+  const useWhite = exact
+    ? contrast(oklchToRgb(seed), WHITE) >= Math.min(EXACT_ACCENT_MIN, contrast(oklchToRgb(seed), ink))
+    : whiteShift <= MAX_WHITE_SHIFT || whiteShift <= forInk.l - base.l
+  const fillLch = exact ? seed : useWhite ? forWhite : forInk
   const on = useWhite ? WHITE : ink
   // Наведение и нажатие уводят заливку от цвета текста, так что контраст только растёт.
   const away = useWhite ? -1 : 1
@@ -200,7 +216,7 @@ function deriveRole(seed: Oklch, n: Neutrals, mode: ResolvedMode): Role {
   ]
   const text = oklchToRgb(solveLightness(base, backgrounds, AA, mode === 'dark' ? 1 : -1))
 
-  return { fill, hover: shifted(0.04), active: shifted(0.08), on, text, softAlpha, softHoverAlpha }
+  return { fill, hover: shifted(0.04), active: shifted(0.08), on, text, softAlpha, softHoverAlpha, exact }
 }
 
 /* ------------------------------------------------------------------ */
@@ -211,6 +227,8 @@ export interface SchemeInput {
   accent: string
   /** Второй цвет градиента. Если не задан, рассчитывается из акцента. */
   accent2?: string
+  /** Заливка акцента — ровно accent, без подгонки под контраст. */
+  exactAccent?: boolean
 }
 
 export interface Scheme {
@@ -242,7 +260,7 @@ export function chooseAiSeed(accent: Oklch): { name: string; seed: Oklch; shifte
 export function computeScheme(input: SchemeInput, mode: ResolvedMode): Scheme {
   const accentLch = rgbToOklch(parseHex(input.accent))
   const n = neutrals(mode, accentLch.h)
-  const accent = deriveRole(accentLch, n, mode)
+  const accent = deriveRole(accentLch, n, mode, input.exactAccent ?? false)
 
   const accent2Seed = input.accent2
     ? rgbToOklch(parseHex(input.accent2))
@@ -366,7 +384,12 @@ export function auditScheme(s: Scheme): ContrastCheck[] {
 
   const roles = { accent: s.accent, ai: s.ai, success: s.success, warning: s.warning, danger: s.danger }
   for (const [name, r] of Object.entries(roles)) {
-    check(`on-${name} / ${name}, hover, active`, r.on, [r.fill, r.hover, r.active], AA)
+    if (r.exact) {
+      check(`on-${name} / ${name} (точный фирменный цвет, исключение)`, r.on, [r.fill], EXACT_ACCENT_MIN)
+      check(`on-${name} / ${name}-hover, active`, r.on, [r.hover, r.active], AA)
+    } else {
+      check(`on-${name} / ${name}, hover, active`, r.on, [r.fill, r.hover, r.active], AA)
+    }
     const soft = all.flatMap((b) => [composite(r.fill, r.softAlpha, b), composite(r.fill, r.softHoverAlpha, b)])
     check(`${name}-text / поверхности и ${name}-soft`, r.text, [...all, ...soft], AA)
   }
