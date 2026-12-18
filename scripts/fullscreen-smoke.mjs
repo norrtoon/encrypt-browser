@@ -1,132 +1,156 @@
 #!/usr/bin/env node
-// Проверка полноэкранного режима и Esc (docs/fullscreen.md) через Chrome DevTools
-// Protocol. Без зависимостей: Node ≥ 22 (встроенный WebSocket).
+// Проверка полноэкранного режима страницы и Esc (docs/fullscreen.md) через Chrome
+// DevTools Protocol. Без зависимостей: Node ≥ 22 (встроенный WebSocket).
 //
-// Запуск (окно на время проверки выходит на передний план: Fullscreen API работает
-// только в активном окне):
+// Запуск:
 //   dist/Encrypt.app/Contents/MacOS/Encrypt --remote-debugging-port=9222 \
-//       --profile-dir=/tmp/encrypt-smoke &
+//       --profile-dir=/tmp/encrypt-smoke --url=https://example.com &
+//   # щёлкнуть по окну Encrypt: Fullscreen API работает только в активном окне
 //   node scripts/fullscreen-smoke.mjs 9222
 //
-// Не проверяет (нужны настоящие клавиши и мышь): меню «Вид», Cmd+Ctrl+F, Fn+F,
-// зелёную кнопку, подсказку Chrome. Сеть нужна: страница example.com.
+// Вкладки — Alloy (docs/tabs.md), а CDP управляет окном (Browser.setWindowBounds) только
+// у окон Chrome. Поэтому полноэкранный режим окна (меню «Вид», Cmd+Ctrl+F, Fn+F, зелёная
+// кнопка, удержание Esc) проверяется вручную, а здесь — режим страницы: размер окна
+// видно по outerWidth/outerHeight страницы. Сеть нужна: страница example.com.
 
 const port = Number(process.argv[2] ?? 9222)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const json = (p) => fetch(`http://127.0.0.1:${port}${p}`).then((r) => r.json())
+let failures = 0
+const check = (ok, name, detail = '') => {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`)
+  if (!ok) failures++
+}
 
-function connect(url) {
-  const ws = new WebSocket(url)
+const pages = async () =>
+  (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).filter((t) => t.type === 'page')
+
+async function connect(target) {
+  const ws = new WebSocket(target.webSocketDebuggerUrl)
   let id = 0
   const pending = new Map()
   ws.onmessage = (m) => {
-    const d = JSON.parse(m.data)
-    if (pending.has(d.id)) {
-      pending.get(d.id)(d)
-      pending.delete(d.id)
-    }
+    const msg = JSON.parse(m.data)
+    pending.get(msg.id)?.(msg)
+    pending.delete(msg.id)
   }
-  const ready = new Promise((r) => (ws.onopen = r))
+  await new Promise((r, j) => ((ws.onopen = r), (ws.onerror = j)))
   const call = (method, params = {}) =>
     new Promise((r) => {
       const i = ++id
       pending.set(i, r)
       ws.send(JSON.stringify({ id: i, method, params }))
     })
-  return { ready, call, close: () => ws.close() }
+  const evaluate = async (expression) =>
+    (
+      await call('Runtime.evaluate', {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+        userGesture: true,
+      })
+    ).result?.result?.value
+  return { call, evaluate, close: () => ws.close() }
 }
 
-const version = await json('/json/version')
-const browser = connect(version.webSocketDebuggerUrl)
-await browser.ready
-const pages = await json('/json/list')
-const sitePage = pages.find((t) => t.type === 'page' && t.url.startsWith('http'))
-const uiPage = pages.find((t) => t.type === 'page' && t.url.startsWith('encrypt://ui'))
-if (!sitePage || !uiPage) throw new Error('нет вкладки сайта или интерфейса')
-const site = connect(sitePage.webSocketDebuggerUrl)
-const ui = connect(uiPage.webSocketDebuggerUrl)
-await site.ready
-await ui.ready
-
-const win = (await browser.call('Browser.getWindowForTarget', { targetId: sitePage.id })).result.windowId
-const state = async () => (await browser.call('Browser.getWindowBounds', { windowId: win })).result.bounds.windowState
-const evaluate = async (t, expression, userGesture = false) =>
-  (await t.call('Runtime.evaluate', { expression, userGesture, awaitPromise: true, returnByValue: true })).result?.result?.value
-const setState = async (s) => {
-  await browser.call('Browser.setWindowBounds', { windowId: win, bounds: { windowState: s } })
-  await sleep(1500)
-}
-const ESC = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 }
-const escPress = async () => {
-  await site.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...ESC })
-  await site.call('Input.dispatchKeyEvent', { type: 'keyUp', ...ESC })
-  await sleep(1500)
-}
-// Удержание: нажатие, автоповторы ~1,8 с, отпускание.
-const escHold = async () => {
-  await site.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...ESC })
-  for (let i = 0; i < 12; i++) {
-    await sleep(150)
-    await site.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...ESC, autoRepeat: true })
+async function waitFor(fn, timeout = 5000) {
+  const end = Date.now() + timeout
+  while (Date.now() < end) {
+    const v = await fn()
+    if (v) return v
+    await sleep(100)
   }
-  await site.call('Input.dispatchKeyEvent', { type: 'keyUp', ...ESC })
-  await sleep(1500)
+  return null
 }
-const requestFullscreen = async () => {
-  await site.call('Page.bringToFront')
+
+const ESC = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 }
+const pressEsc = async (s) => {
+  await s.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...ESC })
+  await s.call('Input.dispatchKeyEvent', { type: 'keyUp', ...ESC })
+}
+
+const siteT = (await pages()).find((t) => t.url.startsWith('http'))
+const uiT = (await pages()).find((t) => t.url.startsWith('encrypt://ui/'))
+if (!siteT || !uiT) {
+  console.log('FAIL  нет вкладки сайта или интерфейса')
+  process.exit(1)
+}
+const site = await connect(siteT)
+const ui = await connect(uiT)
+
+// Окно и экран глазами страницы.
+const geometry = () =>
+  site.evaluate(`({ fs: !!document.fullscreenElement, w: outerWidth, h: outerHeight,
+    sw: screen.width, active: document.hasFocus() })`)
+const uiVisible = () => ui.evaluate('document.visibilityState === "visible"')
+const isWholeScreen = (g) => g && g.w === g.sw
+
+const start = await geometry()
+if (!start?.active) {
+  console.log('FAIL  окно Encrypt не активно: щёлкните по нему и запустите проверку ещё раз')
+  process.exit(1)
+}
+check(!isWholeScreen(start), 'окно в обычном режиме', `${start.w}×${start.h}`)
+
+// --- Страница во весь экран из обычного окна ---------------------------------
+const granted = await site.evaluate(
+  `document.documentElement.requestFullscreen().then(() => 'ok', (e) => e.message)`,
+)
+check(granted === 'ok', 'страница вошла в полноэкранный режим', granted)
+const full = await waitFor(async () => {
+  const g = await geometry()
+  return g?.fs && isWholeScreen(g) ? g : null
+})
+check(!!full, 'окно развернулось на весь экран вместе со страницей', JSON.stringify(await geometry()))
+check(!(await uiVisible()), 'полоса интерфейса спрятана')
+
+await pressEsc(site)
+const back = await waitFor(async () => {
+  const g = await geometry()
+  return g && !g.fs && g.w === start.w && g.h === start.h ? g : null
+})
+check(!!back, 'короткий Esc вывел страницу и вернул окно в обычный режим', JSON.stringify(await geometry()))
+check(!!(await waitFor(uiVisible)), 'полоса интерфейса снова видна')
+
+// --- <dialog> закрывается по Esc, режим не меняется ---------------------------
+await site.evaluate(`(() => { const d = document.createElement('dialog'); d.id = 'smoke-dialog';
+  d.textContent = 'dialog'; document.body.append(d); d.showModal() })()`)
+await pressEsc(site)
+await sleep(500)
+check(
+  (await site.evaluate(`document.getElementById('smoke-dialog')?.open`)) === false,
+  '<dialog> закрылся по Esc',
+)
+check(!isWholeScreen(await geometry()), 'окно осталось в обычном режиме')
+
+// --- Переключение вкладки выводит страницу из полноэкранного режима ----------
+// Список вкладок приходит событием TabsChanged после NewTab.
+const ids = await ui.evaluate(`new Promise((resolve) => {
+  const prev = window.__encryptReceive
+  window.__encryptReceive = (e) => { prev(e); if (e.type === 'TabsChanged') { window.__encryptReceive = prev;
+    resolve(e.tabs.map((t) => t.id)) } }
+  window.encryptIpc.send(JSON.stringify({ type: 'NewTab' }))
+  setTimeout(() => resolve(null), 2000)
+})`)
+const tabs = await waitFor(async () => (await pages()).find((t) => t.url.startsWith('encrypt://newtab')))
+check(!!tabs && !!ids, 'открыта вторая вкладка', JSON.stringify(ids))
+if (ids) {
+  await ui.evaluate(`window.encryptIpc.send(JSON.stringify({ type: 'ActivateTab', id: ${ids[0]} }))`)
   await sleep(500)
-  const r = await evaluate(site, `document.documentElement.requestFullscreen().then(() => true, (e) => String(e))`, true)
-  await sleep(2000)
-  return r
+  await site.evaluate(`document.documentElement.requestFullscreen()`)
+  check(!!(await waitFor(async () => isWholeScreen(await geometry()))), 'страница снова во весь экран')
+  await ui.evaluate(`window.encryptIpc.send(JSON.stringify({ type: 'ActivateTab', id: ${ids[1]} }))`)
+  // Фоновая вкладка не получает изменения размера: размер окна берём у интерфейса.
+  const left = await waitFor(async () => {
+    const g = await geometry()
+    const w = await ui.evaluate('outerWidth')
+    return g && !g.fs && w === start.w ? g : null
+  })
+  check(!!left, 'переключение вкладки вывело страницу и окно из полноэкранного режима')
+  check(!!(await waitFor(uiVisible)), 'полоса интерфейса видна на другой вкладке')
+  await ui.evaluate(`window.encryptIpc.send(JSON.stringify({ type: 'CloseTab', id: ${ids[1]} }))`)
 }
-const uiVisible = async () => (await evaluate(ui, 'document.visibilityState')) === 'visible'
 
-let fails = 0
-const check = (ok, name, detail = '') => {
-  if (!ok) fails++
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail !== '' ? `  (${detail})` : ''}`)
-}
-
-// 1. Полноэкранное окно: короткий Esc отдаётся странице, удержание выходит.
-await setState('normal')
-await setState('fullscreen')
-check((await state()) === 'fullscreen', 'окно вошло в полноэкранный режим')
-await escPress()
-check((await state()) === 'fullscreen', 'короткий Esc не выводит окно', await state())
-await escHold()
-check((await state()) === 'normal', 'удержание Esc выводит окно', await state())
-
-// 2. Модальный <dialog>: короткий Esc закрывает только его.
-await setState('fullscreen')
-await evaluate(site, `(() => { const d = document.createElement('dialog'); d.id = 'dlg'; document.body.append(d); d.showModal(); return d.open })()`)
-await escPress()
-check((await evaluate(site, 'document.getElementById("dlg").open')) === false, '<dialog> закрылся по Esc')
-check((await state()) === 'fullscreen', 'окно осталось в полноэкранном режиме', await state())
-await setState('normal')
-await site.call('Page.reload')
-await sleep(2000)
-
-// 3. Видео из обычного окна: полоса интерфейса спрятана, Esc выводит видео и окно.
-check((await requestFullscreen()) === true, 'страница вошла в полноэкранный режим')
-check((await state()) === 'fullscreen', 'окно в полноэкранном режиме', await state())
-check(!(await uiVisible()), 'полоса интерфейса спрятана', await evaluate(ui, 'document.visibilityState'))
-await escPress()
-check((await evaluate(site, '!!document.fullscreenElement')) === false, 'Esc вывел страницу')
-check((await state()) === 'normal', 'окно вернулось в обычный режим', await state())
-check(await uiVisible(), 'полоса интерфейса снова видна', await evaluate(ui, 'document.visibilityState'))
-
-// 4. Видео поверх полноэкранного окна: Esc выводит только видео.
-await setState('fullscreen')
-check((await requestFullscreen()) === true, 'страница вошла в полноэкранный режим поверх окна')
-await escPress()
-await sleep(1500)
-check((await evaluate(site, '!!document.fullscreenElement')) === false, 'Esc вывел страницу')
-check((await state()) === 'fullscreen', 'окно осталось в полноэкранном режиме', await state())
-check(await uiVisible(), 'полоса интерфейса снова видна', await evaluate(ui, 'document.visibilityState'))
-await setState('normal')
-
-console.log(fails ? `\n${fails} FAIL` : '\nВсё прошло')
-browser.close()
 site.close()
 ui.close()
-process.exitCode = fails ? 1 : 0
+console.log(failures ? `\n${failures} FAIL` : '\nВсё прошло')
+process.exit(failures ? 1 : 0)

@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Проверка IPC и изоляции служебной вьюшки (задание 0.3, docs/ipc.md) через Chrome
-// DevTools Protocol. Без зависимостей: Node ≥ 22 (встроенный WebSocket).
+// Проверка IPC, вкладок и изоляции служебной вьюшки и страницы новой вкладки
+// (задания 0.3 и 1.1, docs/ipc.md, docs/tabs.md) через Chrome DevTools Protocol.
+// Без зависимостей: Node ≥ 22 (встроенный WebSocket).
 //
-// Запуск:
+// Запуск (стартовая страница должна быть example.com):
 //   dist/Encrypt.app/Contents/MacOS/Encrypt --remote-debugging-port=9444 \
-//       --profile-dir=/tmp/encrypt-smoke &
+//       --profile-dir=/tmp/encrypt-smoke --url=https://example.com &
 //   node scripts/ipc-smoke.mjs 9444
 //
 // Сеть нужна: страницы example.com / example.org.
@@ -49,6 +50,8 @@ class Session {
       expression,
       awaitPromise: true,
       returnByValue: true,
+      // Как действие пользователя: иначе Chromium блокирует всплывающие окна.
+      userGesture: true,
     })
     if (res.result?.exceptionDetails) {
       return { error: res.result.exceptionDetails.exception?.description ?? 'exception' }
@@ -198,6 +201,89 @@ const s4 = await siteTarget()
 check(!!s4 && !s4.url.startsWith('encrypt://'), 'вьюшка сайта не открывает encrypt://ui даже по команде браузера', s4?.url)
 check((await site2.evaluate('typeof window.encryptIpc')) === 'undefined', 'у сайта по-прежнему нет моста')
 site2.close()
+
+// --- Вкладки -----------------------------------------------------------------
+const uiTabs = () =>
+  ui.evaluate(`[...document.querySelectorAll('.tab')].map((t) => ({
+    label: t.querySelector('.label')?.textContent, active: t.getAttribute('aria-selected') === 'true' }))`)
+const newTabPages = async () => (await targets()).filter((t) => t.url.startsWith('encrypt://newtab'))
+
+check((await uiTabs())?.length === 1, 'в начале одна вкладка', JSON.stringify(await uiTabs()))
+
+// Новая вкладка: страница encrypt://newtab, пустая адресная строка с фокусом.
+await ui.evaluate(`window.encryptIpc.send(JSON.stringify({ type: 'NewTab' }))`)
+const ntT = await waitFor(async () => (await newTabPages())[0])
+check(!!ntT, 'NewTab открывает encrypt://newtab/', ntT?.url)
+const twoTabs = await waitFor(async () => (await uiTabs())?.length === 2 && (await uiTabs())[1].active)
+check(!!twoTabs, 'полоса вкладок: две вкладки, активна новая', JSON.stringify(await uiTabs()))
+check((await uiState())?.address === '', 'на новой вкладке адресная строка пустая', (await uiState())?.address)
+check(
+  (await ui.evaluate(`document.activeElement?.classList.contains('address')`)) === true,
+  'фокус в адресной строке',
+)
+if (ntT) {
+  const nt = await Session.open(ntT)
+  check((await nt.evaluate('typeof window.encryptIpc')) === 'undefined', 'у страницы новой вкладки НЕТ моста')
+  console.log(`INFO  navigator.languages на новой вкладке: ${await nt.evaluate('navigator.languages.join()')}`)
+  // Страница новой вкладки не уходит на локальные и служебные адреса.
+  for (const bad of ['file:///etc/passwd', 'encrypt://ui/index.html', 'chrome://settings', 'encrypt://other/']) {
+    await nt.evaluate(`location.href = ${JSON.stringify(bad)}`)
+    await sleep(800)
+    const now = (await newTabPages())[0]
+    check(!!now, `новая вкладка не открывает ${bad}`, now?.url)
+  }
+  nt.close()
+}
+
+// Переключение и закрытие командами интерфейса.
+const ids = await ui.evaluate(`new Promise((resolve) => {
+  const prev = window.__encryptReceive
+  window.__encryptReceive = (e) => { prev(e); if (e.type === 'TabsChanged') { window.__encryptReceive = prev;
+    resolve(e.tabs.map((t) => t.id)) } }
+  window.encryptIpc.send(JSON.stringify({ type: 'MoveTab', id: 0, index: 0 }))
+  window.encryptIpc.send(JSON.stringify({ type: 'ActivateTab', id: 0 }))
+  setTimeout(() => resolve(null), 2000)
+})`)
+// Несуществующая вкладка (id 0) ничего не меняет; список берём из полосы через событие.
+const list = await ui.evaluate(`new Promise((resolve) => {
+  const prev = window.__encryptReceive
+  window.__encryptReceive = (e) => { prev(e); if (e.type === 'TabsChanged') { window.__encryptReceive = prev;
+    resolve(e) } }
+  document.querySelector('.tab').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }))
+  setTimeout(() => resolve(null), 2000)
+})`)
+check(ids === null, 'команды с несуществующей вкладкой игнорируются')
+check(!!list && list.active === list.tabs[0].id, 'клик по вкладке активирует её', JSON.stringify(list?.active))
+check((await uiState())?.address?.startsWith('https://example.org'), 'адресная строка снова показывает сайт')
+
+const [firstId, newId] = list ? list.tabs.map((t) => t.id) : []
+await ui.evaluate(`window.encryptIpc.send(JSON.stringify({ type: 'MoveTab', id: ${newId}, index: 0 }))`)
+const moved = await waitFor(async () => (await uiTabs())?.[0]?.label === 'Новая вкладка')
+check(!!moved, 'MoveTab переставляет вкладки', JSON.stringify(await uiTabs()))
+await ui.evaluate(`window.encryptIpc.send(JSON.stringify({ type: 'CloseTab', id: ${newId} }))`)
+const closed = await waitFor(async () => (await uiTabs())?.length === 1 && !(await newTabPages()).length)
+check(!!closed, 'CloseTab закрывает вкладку и её браузер', JSON.stringify(await uiTabs()))
+
+// Ссылка target=_blank открывает вкладку рядом; сайт не открывает encrypt://newtab.
+const site3 = await Session.open(await siteTarget())
+await site3.evaluate(`(() => { const a = document.createElement('a'); a.href = 'https://example.net/';
+  a.target = '_blank'; document.body.append(a); a.click() })()`)
+const linkTab = await waitFor(async () => (await uiTabs())?.length === 2)
+check(!!linkTab, 'ссылка target=_blank открывает новую вкладку', JSON.stringify(await uiTabs()))
+await site3.evaluate(`void window.open('encrypt://newtab/')`)
+await site3.evaluate(`location.href = 'encrypt://newtab/'`)
+await sleep(1500)
+check(!(await newTabPages()).length, 'сайт не может открыть encrypt://newtab (переход и window.open)')
+site3.close()
+const all = await ui.evaluate(`new Promise((resolve) => {
+  const prev = window.__encryptReceive
+  window.__encryptReceive = (e) => { prev(e); if (e.type === 'TabsChanged') { window.__encryptReceive = prev; resolve(e) } }
+  window.encryptIpc.send(JSON.stringify({ type: 'ActivateTab', id: ${firstId} }))
+  setTimeout(() => resolve(null), 2000)
+})`)
+const extra = all?.tabs.find((t) => t.id !== firstId)
+if (extra) await ui.evaluate(`window.encryptIpc.send(JSON.stringify({ type: 'CloseTab', id: ${extra.id} }))`)
+check(!!(await waitFor(async () => (await uiTabs())?.length === 1)), 'лишняя вкладка закрыта')
 
 // 5. Служебная вьюшка не уходит с интерфейса.
 await ui.evaluate(`location.href = 'https://example.com/'`)
