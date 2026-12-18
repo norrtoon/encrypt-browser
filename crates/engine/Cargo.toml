@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 encrypt-core.workspace = true
 encrypt-platform.workspace = true
+encrypt-ipc.workspace = true
 
 # cef-rs подключается только здесь (SPEC §4, правило 1) и пока только на macOS:
 # на других ОС engine собирается без CEF (заглушка), чтобы CI на Linux не качал CEF.

@@ -23,6 +23,9 @@ encrypt-ai-providers = { path = "crates/ai-providers" }
 encrypt-ai-tools = { path = "crates/ai-tools" }
 encrypt-mcp = { path = "crates/mcp" }
 
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
 # CEF (SPEC §1, §11). Подключается только в crates/engine (SPEC §4).
 # Версия зафиксирована точно: API cef-rs меняется вместе с версией CEF.
 # 158.1.1 = CEF 158.0.7 (полная версия crate: 158.1.1+158.0.7, см. Cargo.lock).

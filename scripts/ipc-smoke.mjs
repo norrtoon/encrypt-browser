@@ -1,0 +1,211 @@
+#!/usr/bin/env node
+// Проверка IPC и изоляции служебной вьюшки (задание 0.3, docs/ipc.md) через Chrome
+// DevTools Protocol. Без зависимостей: Node ≥ 22 (встроенный WebSocket).
+//
+// Запуск:
+//   dist/Encrypt.app/Contents/MacOS/Encrypt --remote-debugging-port=9444 \
+//       --profile-dir=/tmp/encrypt-smoke &
+//   node scripts/ipc-smoke.mjs 9444
+//
+// Сеть нужна: страницы example.com / example.org.
+
+const port = Number(process.argv[2] ?? 9444)
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+let failures = 0
+const check = (ok, name, detail = '') => {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`)
+  if (!ok) failures++
+}
+
+async function targets() {
+  const res = await fetch(`http://127.0.0.1:${port}/json/list`)
+  return (await res.json()).filter((t) => t.type === 'page')
+}
+
+class Session {
+  static async open(target) {
+    const s = new Session()
+    s.ws = new WebSocket(target.webSocketDebuggerUrl)
+    s.id = 0
+    s.pending = new Map()
+    s.ws.onmessage = (m) => {
+      const msg = JSON.parse(m.data)
+      if (msg.id && s.pending.has(msg.id)) {
+        s.pending.get(msg.id)(msg)
+        s.pending.delete(msg.id)
+      }
+    }
+    await new Promise((r, j) => ((s.ws.onopen = r), (s.ws.onerror = j)))
+    return s
+  }
+  call(method, params = {}) {
+    const id = ++this.id
+    this.ws.send(JSON.stringify({ id, method, params }))
+    return new Promise((r) => this.pending.set(id, r))
+  }
+  // Выполняет выражение в проверяемой странице через CDP Runtime.evaluate.
+  async evaluate(expression) {
+    const res = await this.call('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    })
+    if (res.result?.exceptionDetails) {
+      return { error: res.result.exceptionDetails.exception?.description ?? 'exception' }
+    }
+    return res.result?.result?.value
+  }
+  close() {
+    this.ws.close()
+  }
+}
+
+async function waitFor(fn, timeout = 8000) {
+  const end = Date.now() + timeout
+  while (Date.now() < end) {
+    const v = await fn()
+    if (v) return v
+    await sleep(100)
+  }
+  return null
+}
+
+const findPage = async (pred) => (await targets()).find(pred)
+const siteTarget = () =>
+  findPage((t) => !t.url.startsWith('encrypt://') && !t.url.startsWith('devtools://'))
+
+const uiT = await waitFor(() => findPage((t) => t.url.startsWith('encrypt://ui/')))
+const siteT = await waitFor(() => siteTarget())
+check(!!uiT, 'служебная вьюшка загружена', uiT?.url)
+check(!!siteT, 'вьюшка сайта загружена', siteT?.url)
+if (!uiT || !siteT) process.exit(1)
+
+const ui = await Session.open(uiT)
+const site = await Session.open(siteT)
+const siteUrl = () => site.evaluate('location.href')
+const uiState = () =>
+  ui.evaluate(`({
+    address: document.querySelector('.address')?.value,
+    back: !document.querySelector('[aria-label="Назад"]')?.disabled,
+    forward: !document.querySelector('[aria-label="Вперёд"]')?.disabled,
+  })`)
+
+// --- Мост есть только у интерфейса ----------------------------------------
+check(
+  (await ui.evaluate('typeof window.encryptIpc?.send')) === 'function',
+  'интерфейс получил window.encryptIpc.send',
+)
+check(
+  (await ui.evaluate(`(() => { const b = window.encryptIpc; window.encryptIpc = null;
+     return window.encryptIpc === b })()`)) === true,
+  'мост нельзя подменить (read-only)',
+)
+check(
+  (await site.evaluate('typeof window.encryptIpc')) === 'undefined',
+  'страница сайта НЕ получила window.encryptIpc',
+)
+
+// --- Команды ---------------------------------------------------------------
+await waitFor(async () => (await uiState())?.address?.startsWith('https://example.com'))
+check(
+  (await uiState())?.address?.startsWith('https://example.com'),
+  'адресная строка показывает адрес сайта',
+  (await uiState())?.address,
+)
+check((await uiState())?.back === false, 'кнопка «Назад» неактивна на первой странице')
+
+await ui.evaluate(`(() => {
+  const input = document.querySelector('.address')
+  input.focus()
+  input.value = 'example.org'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+})()`)
+const navigated = await waitFor(async () => (await siteUrl())?.startsWith('https://example.org'))
+check(!!navigated, 'Enter в адресной строке → Navigate (example.org)', await siteUrl())
+const backOn = await waitFor(async () => (await uiState())?.back)
+check(!!backOn, '«Назад» стала активной после перехода')
+
+// Отклик: клик по «Назад» → первое событие NavigationState от ядра.
+const latency = await ui.evaluate(`new Promise((resolve) => {
+  const prev = window.__encryptReceive
+  let t0 = 0
+  window.__encryptReceive = (e) => { prev(e); if (t0) { const dt = performance.now() - t0; t0 = 0;
+    window.__encryptReceive = prev; resolve({ event: dt }) } }
+  t0 = performance.now()
+  document.querySelector('[aria-label="Назад"]').click()
+  setTimeout(() => resolve(null), 3000)
+})`)
+check(
+  latency && latency.event < 16,
+  'отклик: клик «Назад» → событие ядра < 16 мс',
+  latency ? `${latency.event.toFixed(1)} мс` : 'нет события',
+)
+const wentBack = await waitFor(async () => (await siteUrl())?.startsWith('https://example.com'))
+check(!!wentBack, '«Назад» вернула на example.com', await siteUrl())
+const fwdOn = await waitFor(async () => (await uiState())?.forward)
+check(!!fwdOn, '«Вперёд» стала активной')
+
+await ui.evaluate(`document.querySelector('[aria-label="Вперёд"]').click()`)
+check(
+  !!(await waitFor(async () => (await siteUrl())?.startsWith('https://example.org'))),
+  '«Вперёд» перешла на example.org',
+)
+await ui.evaluate(`document.querySelector('[aria-label="Обновить"]').click()`)
+await sleep(1500)
+check((await siteUrl())?.startsWith('https://example.org'), '«Обновить» работает')
+
+// Опасные адреса из адресной строки отклоняются ядром.
+for (const bad of ['javascript:alert(1)', 'file:///etc/passwd', 'encrypt://ui/index.html']) {
+  await ui.evaluate(`window.encryptIpc.send(JSON.stringify({ type: 'Navigate', url: ${JSON.stringify(bad)} }))`)
+  await sleep(700)
+  check((await siteUrl())?.startsWith('https://example.org'), `ядро отклонило адрес ${bad}`)
+}
+// Мусор и чужие типы не ломают ядро.
+await ui.evaluate(`window.encryptIpc.send('{"type":"Exit"}'); window.encryptIpc.send('not json')`)
+await sleep(300)
+check((await siteUrl())?.startsWith('https://example.org'), 'неизвестные команды игнорируются')
+
+// --- Атаки со стороны сайта -----------------------------------------------
+// 1. Встроить интерфейс во фрейм (DISPLAY_ISOLATED).
+const framed = await site.evaluate(`new Promise((resolve) => {
+  const f = document.createElement('iframe')
+  f.src = 'encrypt://ui/index.html'
+  document.body.append(f)
+  setTimeout(() => { let bridge = 'нет доступа'; try { bridge = typeof f.contentWindow.encryptIpc } catch {}
+    resolve(bridge) }, 1500)
+})`)
+check(framed !== 'object', 'сайт не может встроить encrypt://ui во фрейм и получить мост', String(framed))
+
+// 2. Перейти на интерфейс сам (renderer-initiated).
+await site.evaluate(`location.href = 'encrypt://ui/index.html'`)
+await sleep(1500)
+let s2 = await siteTarget()
+check(!!s2 && !s2.url.startsWith('encrypt://'), 'сайт не может перейти на encrypt://ui', s2?.url)
+
+// 3. Открыть интерфейс в новом окне.
+await site.evaluate(`void window.open('encrypt://ui/index.html')`)
+await sleep(1500)
+const uiPages = (await targets()).filter((t) => t.url.startsWith('encrypt://ui/'))
+check(uiPages.length === 1, 'window.open(encrypt://ui) не создаёт вторую копию интерфейса', `${uiPages.length}`)
+
+// 4. Переход, начатый браузером (как ввод в адресной строке): блокирует on_before_browse.
+const s3 = await siteTarget()
+const site2 = await Session.open(s3)
+await site2.call('Page.navigate', { url: 'encrypt://ui/index.html' })
+await sleep(1500)
+const s4 = await siteTarget()
+check(!!s4 && !s4.url.startsWith('encrypt://'), 'вьюшка сайта не открывает encrypt://ui даже по команде браузера', s4?.url)
+check((await site2.evaluate('typeof window.encryptIpc')) === 'undefined', 'у сайта по-прежнему нет моста')
+site2.close()
+
+// 5. Служебная вьюшка не уходит с интерфейса.
+await ui.evaluate(`location.href = 'https://example.com/'`)
+await sleep(1500)
+const uiNow = await findPage((t) => t.url.startsWith('encrypt://ui/'))
+check(!!uiNow, 'служебная вьюшка не переходит на сайты', uiNow?.url)
+
+ui.close()
+site.close()
+console.log(failures ? `\n${failures} FAIL` : '\nВсё прошло')
+process.exit(failures ? 1 : 0)

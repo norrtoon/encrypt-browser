@@ -6,6 +6,8 @@
 
 mod application;
 mod browser;
+mod renderer;
+mod scheme;
 
 use cef::{args::Args, library_loader::LibraryLoader, *};
 use objc2::MainThreadMarker;
@@ -90,7 +92,13 @@ pub fn run_subprocess() -> i32 {
     }
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
 
-    let code = execute_process(Some(args.as_main_args()), None, std::ptr::null_mut());
+    // App helper-процесса: регистрирует схему encrypt:// и ставит мост IPC в renderer.
+    let mut app = renderer::new_helper_app();
+    let code = execute_process(
+        Some(args.as_main_args()),
+        Some(&mut app),
+        std::ptr::null_mut(),
+    );
     drop(loader);
     drop(sandbox);
     code

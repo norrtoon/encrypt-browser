@@ -24,11 +24,24 @@ fn main() -> std::process::ExitCode {
         .find_map(|arg| arg.strip_prefix("--url=").map(str::to_owned))
         .unwrap_or_else(|| DEFAULT_URL.to_owned());
 
+    // `--ui-dev-url=http://localhost:5173` — интерфейс с dev-сервера Vite (HMR).
+    // Работает только в debug-сборке (`scripts/build-app.sh --debug`).
+    let ui_dev_url = std::env::args()
+        .find_map(|arg| arg.strip_prefix("--ui-dev-url=").map(str::to_owned))
+        .filter(|_| cfg!(debug_assertions));
+
     let config = encrypt_engine::Config {
         app_name: "Encrypt".to_owned(),
         start_url,
         window_size: (1280, 800),
-        cache_dir: encrypt_platform::profile_dir(),
+        // `--profile-dir=<папка>` — отдельный профиль (проверки, несколько копий рядом).
+        cache_dir: std::env::args()
+            .find_map(|arg| {
+                arg.strip_prefix("--profile-dir=")
+                    .map(std::path::PathBuf::from)
+            })
+            .or_else(encrypt_platform::profile_dir),
+        ui_dev_url,
         started_at,
     };
 

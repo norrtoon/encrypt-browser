@@ -1,0 +1,59 @@
+/**
+ * IPC интерфейса с Rust-ядром (SPEC §3). Типы повторяют crate `ipc`
+ * (crates/ipc/src/lib.rs): при изменении меняйте оба места.
+ *
+ * - UI → ядро: `send(command)` → `window.encryptIpc.send(json)`. Мост ставит renderer
+ *   только в страницу `encrypt://ui/…`; у страниц сайтов его нет.
+ * - ядро → UI: ядро вызывает `window.__encryptReceive(event)` в служебной вьюшке.
+ *
+ * Механизм и проверки безопасности описаны в docs/ipc.md.
+ */
+
+export type Command =
+  | { type: 'Back' }
+  | { type: 'Forward' }
+  | { type: 'Reload' }
+  | { type: 'Navigate'; url: string }
+
+export type IpcEvent = {
+  type: 'NavigationState'
+  url: string
+  title: string
+  canGoBack: boolean
+  canGoForward: boolean
+  loading: boolean
+}
+
+interface Bridge {
+  send(json: string): void
+}
+
+declare global {
+  interface Window {
+    encryptIpc?: Bridge
+    __encryptReceive?: (event: IpcEvent) => void
+  }
+}
+
+type Listener = (event: IpcEvent) => void
+const listeners = new Set<Listener>()
+
+/** `true`, если страница открыта в Encrypt и мост к ядру доступен. */
+export function isConnected(): boolean {
+  return typeof window.encryptIpc?.send === 'function'
+}
+
+/** Отправляет команду ядру. Вне Encrypt (обычный браузер, `npm run dev`) ничего не делает. */
+export function send(command: Command): void {
+  window.encryptIpc?.send(JSON.stringify(command))
+}
+
+/** Подписка на события ядра. Возвращает функцию отписки. */
+export function onEvent(listener: Listener): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+window.__encryptReceive = (event: IpcEvent) => {
+  for (const listener of listeners) listener(event)
+}

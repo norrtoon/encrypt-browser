@@ -11,6 +11,7 @@
 #   Encrypt.app/Contents/
 #     Info.plist
 #     MacOS/Encrypt
+#     Resources/ui/                             (собранный ui/dist)
 #     Frameworks/Chromium Embedded Framework.framework
 #     Frameworks/Encrypt Helper.app             (Utility, Network и др.)
 #     Frameworks/Encrypt Helper (GPU).app
@@ -55,14 +56,21 @@ CEF_RS_VERSION="$(awk '/^name = "cef"$/ { getline; gsub(/version = |"/, ""); pri
 CEF_DIR="third_party/cef/${CEF_RS_VERSION#*+}/cef_macos_$CEF_ARCH"
 FRAMEWORK_NAME="Chromium Embedded Framework.framework"
 
-# 2. Rust
+# 2. UI (Svelte) → ui/dist
+echo "Собираю UI ..."
+if [ ! -d ui/node_modules ]; then
+  (cd ui && npm ci --no-audit --no-fund)
+fi
+(cd ui && npm run build --silent)
+
+# 3. Rust
 echo "Собираю Rust ($PROFILE) ..."
 CARGO_FLAGS=(-p encrypt-app --bins)
 [ "$PROFILE" = "release" ] && CARGO_FLAGS+=(--release)
 cargo build "${CARGO_FLAGS[@]}"
 BIN_DIR="target/$PROFILE"
 
-# 3. Bundle
+# 4. Bundle
 APP="dist/$APP_NAME.app"
 CONTENTS="$APP/Contents"
 echo "Собираю $APP ..."
@@ -85,6 +93,8 @@ fill_plist() { # шаблон, выход, затем пары KEY=VALUE
 fill_plist resources/mac/Info.plist "$CONTENTS/Info.plist" \
   "BUNDLE_ID=$BUNDLE_ID" "VERSION=$VERSION" "MIN_MACOS=$MIN_MACOS"
 cp "$BIN_DIR/encrypt" "$CONTENTS/MacOS/$APP_NAME"
+# Интерфейс отдаётся по схеме encrypt://ui/ из Contents/Resources/ui (docs/ipc.md).
+ditto ui/dist "$CONTENTS/Resources/ui"
 
 # ditto сохраняет симлинки и атрибуты фреймворка.
 ditto "$CEF_DIR/$FRAMEWORK_NAME" "$CONTENTS/Frameworks/$FRAMEWORK_NAME"
@@ -109,7 +119,7 @@ for entry in "${HELPERS[@]}"; do
   cp "$BIN_DIR/encrypt-helper" "$helper_app/Contents/MacOS/$helper_name"
 done
 
-# 4. Ad-hoc подпись изнутри наружу (для локального запуска; Developer ID — этап 9).
+# 5. Ad-hoc подпись изнутри наружу (для локального запуска; Developer ID — этап 9).
 echo "Подписываю (ad-hoc) ..."
 codesign --force --sign - --timestamp=none "$CONTENTS/Frameworks/$FRAMEWORK_NAME"
 for entry in "${HELPERS[@]}"; do

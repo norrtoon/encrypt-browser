@@ -412,6 +412,7 @@ version = "0.1.0"
 dependencies = [
  "cef",
  "encrypt-core",
+ "encrypt-ipc",
  "encrypt-platform",
  "objc2",
  "objc2-app-kit",
@@ -435,6 +436,8 @@ name = "encrypt-ipc"
 version = "0.1.0"
 dependencies = [
  "encrypt-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

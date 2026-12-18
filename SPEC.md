@@ -40,6 +40,11 @@ Helper-процессы на macOS — отдельные bundle внутри `.
   - UI → ядро: команды (`OpenTab`, `Navigate`, `CloseTab` …)
   - ядро → UI: события (`TabUpdated`, `LoadProgress` …)
 - **Страницы сайтов не имеют доступа к этому каналу.** Сообщения принимаются только от служебных вьюшек (проверка источника на стороне ядра).
+- Реализация (задание 0.3, подробности и обоснование в [docs/ipc.md](docs/ipc.md)):
+  - интерфейс грузится по своей схеме `encrypt://ui/…` из `Encrypt.app/Contents/Resources/ui` (не `file://`: на нём не работают модули Vite и открыт доступ к диску); схема `STANDARD | SECURE | CORS_ENABLED | DISPLAY_ISOLATED`, на ответах CSP;
+  - UI → ядро: мост `window.encryptIpc.send(json)` (ставится renderer-ом только в главный фрейм `encrypt://ui`) → process message → `UiClient`; ядро → UI: `execute_java_script` в служебной вьюшке;
+  - у вьюшки сайта отдельный `Client` без обработки process messages; вьюшки не могут открыть страницы друг друга (`on_before_browse`);
+  - служебная вьюшка — Alloy style, overlay над вьюшкой сайта (в окне Chrome style можно только одну Chrome-style BrowserView, а обычная раскладка с ней не работает).
 
 ### Стили окон CEF
 | | Chrome style | Alloy style |

@@ -7,11 +7,15 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Instant;
 
-// Связь задана заранее по SPEC §4; уберётся, когда появится реальный код.
+// На других ОС движок пока заглушка и эти crates не нужны.
+#[cfg(not(target_os = "macos"))]
 use encrypt_core as _;
+#[cfg(not(target_os = "macos"))]
+use encrypt_ipc as _;
 
 #[cfg(target_os = "macos")]
 mod mac;
+pub mod ui_url;
 
 /// Параметры запуска браузера.
 #[derive(Debug, Clone)]
@@ -24,6 +28,9 @@ pub struct Config {
     pub window_size: (i32, i32),
     /// Папка для кэша и данных CEF. `None` — CEF выберет сам (не рекомендуется).
     pub cache_dir: Option<PathBuf>,
+    /// Адрес dev-сервера Vite для интерфейса (`npm run dev`), только для разработки.
+    /// Учитывается лишь в debug-сборках; `None` — интерфейс из ресурсов `.app`.
+    pub ui_dev_url: Option<String>,
     /// Момент запуска процесса: от него считается время до окна и до загрузки страницы.
     pub started_at: Instant,
 }

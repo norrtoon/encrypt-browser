@@ -88,4 +88,16 @@ open dist/Encrypt.app              # запуск как двойным клик
 dist/Encrypt.app/Contents/MacOS/Encrypt --url=https://example.org   # запуск с логом в терминале
 ```
 
+Флаги запуска: `--url=<адрес>` — стартовая страница; `--profile-dir=<папка>` — отдельный профиль (проверки, несколько копий рядом); `--remote-debugging-port=<порт>` — CDP (порты — в разделе «Параллельная работа»); `--ui-dev-url=http://localhost:5173/` — интерфейс с dev-сервера Vite с горячей перезагрузкой (только debug-сборка). `ENCRYPT_DEBUG_VIEWS=1` печатает стили и размеры вьюшек.
+
+```sh
+# Интерфейс с горячей перезагрузкой
+scripts/build-app.sh --debug && (cd ui && npm run dev) &
+dist/Encrypt.app/Contents/MacOS/Encrypt --ui-dev-url=http://localhost:5173/
+
+# Проверка IPC и изоляции сайта (docs/ipc.md), нужна сеть
+dist/Encrypt.app/Contents/MacOS/Encrypt --remote-debugging-port=9222 --profile-dir=/tmp/encrypt-smoke &
+node scripts/ipc-smoke.mjs 9222
+```
+
 `cargo run` браузер не запускает: CEF работает только из bundle с helper-процессами. В логе запуска строки `[encrypt] startup: …` — время до окна и до загрузки первой страницы. Профиль: `~/Library/Application Support/Encrypt/`.
