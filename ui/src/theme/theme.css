@@ -1,48 +1,79 @@
 /*
- * Тема Encrypt: только CSS-переменные (SPEC §9).
- * Смена палитры = замена значений переменных, без перезагрузки.
- * По умолчанию: глубокий фиолетовый акцент, тёмный графитовый фон.
+ * Тема Encrypt (SPEC §9). Описание токенов: ./README.md
+ *
+ * Цветовые токены считает и выставляет на :root модуль theme.ts (initTheme / setTheme).
+ * Здесь — только нецветовые токены и запасной фон/текст на первый кадр
+ * (фиолетовая палитра, тёмный режим; синхронность проверяет theme.test.ts).
  */
 :root {
   color-scheme: dark;
 
-  /* Акцент */
-  --accent: #8b5cf6;
-  --accent-hover: #9d74f8;
-  --accent-active: #7c3aed;
-  --accent-soft: rgb(139 92 246 / 0.16);
-  --on-accent: #ffffff;
+  /* Запасные цвета до запуска theme.ts. Значения перекрываются инлайн-стилем :root. */
+  --bg: #18181c;
+  --text: #eeeef1;
 
-  /* Цвет ИИ (рамка и значок ✦), отдельно от акцента */
-  --ai: #c084fc;
-
-  /* Поверхности (графит) */
-  --bg: #16161a;
-  --surface: #1e1e23;
-  --surface-raised: #26262d;
-  --border: #33333c;
-
-  /* Текст */
-  --text: #ececf1;
-  --text-muted: #a0a0ab;
-
-  /* Типографика и форма */
+  /* Шрифты: системный SF Pro */
   --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 15px;
+  --text-lg: 17px;
+  --text-xl: 22px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --leading-tight: 1.25;
+  --leading: 1.45;
+
+  /* Отступы: шаг 4px */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* Радиусы */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
   --radius: 8px;
+  --radius-lg: 12px;
+  --radius-full: 999px;
 
   /* Движение: одна кривая на весь интерфейс, 120–200 мс (SPEC §8) */
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --duration-fast: 120ms;
   --duration: 160ms;
   --duration-slow: 200ms;
+
+  /* Окраска под сайт (логика появится позже): цвет считается один раз, переход 200 мс */
+  --site-tint: transparent;
+  --site-tint-duration: var(--duration-slow);
 }
 
+/* «Уменьшить движение»: все переходы мгновенные. */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --duration-fast: 0ms;
     --duration: 0ms;
     --duration-slow: 0ms;
   }
+}
+
+/*
+ * Режим экономии (класс ставит theme.ts): свечение и прозрачность панелей
+ * уже отключены в значениях переменных, а размытие запрещаем и здесь —
+ * на случай, если компонент использует backdrop-filter.
+ */
+:root.power-saving,
+:root.power-saving * {
+  backdrop-filter: none !important;
 }
 
 *,
@@ -58,8 +89,13 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: var(--text-base);
+  line-height: var(--leading);
   -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--selection);
 }
 
 #app {
