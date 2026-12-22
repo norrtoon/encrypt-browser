@@ -14,15 +14,18 @@ pub fn is_new_tab_url(url: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
 }
 
-/// Превращает ввод адресной строки в URL для загрузки на вкладке сайта.
+/// Превращает адрес, введённый пользователем, в URL для загрузки на вкладке сайта.
 ///
 /// - `https://…` и `http://…` проходят как есть;
 /// - `about:blank` разрешён;
 /// - любая другая схема (`file:`, `javascript:`, `data:`, `encrypt:` …) отклоняется:
 ///   вкладка сайта не должна открывать служебные или локальные страницы;
-/// - адрес без схемы получает `https://` (для `localhost` и `127.0.0.1` — `http://`).
+/// - адрес без схемы получает `https://` (для `localhost`, `127.0.0.1` и `[::1]` —
+///   `http://`).
 ///
-/// Пустой ввод и строки с пробелами (будущий поиск, этап 1) возвращают `None`.
+/// Схема и порт ищутся только в начале, до первого `/`, `?` или `#`: дальше может стоять
+/// другой адрес (`example.com/?next=https://…`). Пустой ввод и строки с пробелами
+/// возвращают `None`. Адрес это или запрос, решает crate `search`.
 pub fn normalize_user_url(input: &str) -> Option<String> {
     let input = input.trim();
     if input.is_empty() || input.chars().any(char::is_whitespace) {
@@ -31,40 +34,28 @@ pub fn normalize_user_url(input: &str) -> Option<String> {
     if input.eq_ignore_ascii_case("about:blank") {
         return Some("about:blank".to_owned());
     }
-    if let Some((scheme, rest)) = input.split_once("://") {
+    // `хост[:порт]` или `схема:`, если дальше идёт `//`.
+    let (start, rest) = input.split_at(input.find(['/', '?', '#']).unwrap_or(input.len()));
+    if let (Some(scheme), Some(address)) = (start.strip_suffix(':'), rest.strip_prefix("//")) {
         let scheme = scheme.to_ascii_lowercase();
-        return match scheme.as_str() {
-            "http" | "https" if !rest.is_empty() => Some(format!("{scheme}://{rest}")),
-            _ => None,
-        };
+        return (matches!(scheme.as_str(), "http" | "https") && !address.is_empty())
+            .then(|| format!("{scheme}://{address}"));
     }
-    // `javascript:alert(1)`, `data:text/html,…`, `mailto:…` — схема без `//`.
-    if let Some((before, _)) = input.split_once(':') {
-        let looks_like_scheme = before
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-            && before.chars().any(|c| c.is_ascii_alphabetic());
-        let is_host_port = input
-            .split_once(':')
-            .map(|(_, after)| {
-                after
-                    .split('/')
-                    .next()
-                    .unwrap_or("")
-                    .chars()
-                    .all(|c| c.is_ascii_digit())
-            })
-            .unwrap_or(false);
-        if looks_like_scheme && !is_host_port {
+    // Двоеточия внутри скобок IPv6 — не порт.
+    let host_end = match start.strip_prefix('[') {
+        Some(ip) => ip.find(']')? + 2,
+        None => start.find(':').unwrap_or(start.len()),
+    };
+    let (host, port) = start.split_at(host_end);
+    // `javascript:alert(1)`, `data:text/html,…`, `mailto:…` — схема без `//`, а не порт.
+    if !port.is_empty() {
+        let digits = port.strip_prefix(':')?;
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
     }
-    let host = input.split(['/', ':', '?', '#']).next().unwrap_or("");
-    let scheme = if host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" {
-        "http"
-    } else {
-        "https"
-    };
+    let is_local = host.eq_ignore_ascii_case("localhost") || matches!(host, "127.0.0.1" | "[::1]");
+    let scheme = if is_local { "http" } else { "https" };
     Some(format!("{scheme}://{input}"))
 }
 
@@ -108,6 +99,43 @@ mod tests {
     }
 
     #[test]
+    fn looks_for_scheme_and_port_only_at_the_start() {
+        for (input, url) in [
+            (
+                "example.com/?next=https://a.b/",
+                "https://example.com/?next=https://a.b/",
+            ),
+            (
+                "example.com?next=https://a.b/",
+                "https://example.com?next=https://a.b/",
+            ),
+            (
+                "web.archive.org/web/2020/https://example.com/",
+                "https://web.archive.org/web/2020/https://example.com/",
+            ),
+            ("example.com:8080?x=1", "https://example.com:8080?x=1"),
+            ("example.com:8080#a", "https://example.com:8080#a"),
+            ("example.com#a:b", "https://example.com#a:b"),
+            ("localhost:5173?x=1", "http://localhost:5173?x=1"),
+        ] {
+            assert_eq!(n(input).as_deref(), Some(url), "{input}");
+        }
+    }
+
+    #[test]
+    fn ipv6_hosts() {
+        assert_eq!(n("[::1]").as_deref(), Some("http://[::1]"));
+        assert_eq!(n("[::1]:3000/x").as_deref(), Some("http://[::1]:3000/x"));
+        assert_eq!(
+            n("[2001:db8::1]:80").as_deref(),
+            Some("https://[2001:db8::1]:80")
+        );
+        for bad in ["[::1", "[::1]abc", "[::1]:x", "::1"] {
+            assert_eq!(n(bad), None, "accepted: {bad}");
+        }
+    }
+
+    #[test]
     fn rejects_dangerous_or_empty_input() {
         for bad in [
             "",
@@ -119,6 +147,8 @@ mod tests {
             "encrypt://ui/index.html",
             "chrome://settings",
             "mailto:a@b.c",
+            "javascript:alert(1)/?x=https://a.b",
+            "example.com:80x/",
             "https://",
             "two words",
         ] {

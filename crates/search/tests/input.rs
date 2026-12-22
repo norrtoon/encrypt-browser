@@ -2,8 +2,8 @@
 //!
 //! `expect` — что должен вернуть Rust: `{"url"}`, `{"search"}`,
 //! `{"unsupported": true}` или `null` (пустой ввод).
-//! `newtab` есть только там, где `ui/src/newtab/input.ts` отвечает иначе
-//! (снято 22.12.2026), и здесь не проверяется.
+//! Тот же файл проверяет разбор ввода новой вкладки (`ui/src/newtab/input.ts`): оба
+//! разбора обязаны совпадать.
 
 use encrypt_search::{BuiltinEngine, Destination, Input, SearchEngine, destination, parse_input};
 use serde_json::{Value, json};

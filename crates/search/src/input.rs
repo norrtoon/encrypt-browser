@@ -18,6 +18,8 @@ const UNSUPPORTED_SCHEMES: &[&str] = &[
     "encrypt",
     "file",
     "filesystem",
+    "http",
+    "https",
     "jar",
     "javascript",
     "mailto",
@@ -34,8 +36,9 @@ pub enum Input {
     Url(String),
     /// Поисковый запрос без пробелов по краям.
     Search(String),
-    /// Адрес с другой схемой или путь к файлу. Не открывается и не отправляется
-    /// поисковику: в нём может быть локальный путь или содержимое `data:`.
+    /// Адрес с другой схемой, `http(s)`-адрес с ошибкой или путь к файлу. Не открывается
+    /// и не отправляется поисковику: в нём может быть локальный путь, содержимое `data:`
+    /// или токен из ссылки.
     Unsupported,
 }
 
@@ -52,8 +55,8 @@ pub enum Destination {
 ///
 /// Адрес — это `http(s)://…`, `about:blank` или хост без схемы: домен с точкой
 /// (в том числе кириллический), `localhost`, IPv4, IPv6 в скобках; возможны порт
-/// и путь. Другие схемы (`file:`, `data:`, `javascript:` …) и абсолютные пути —
-/// [`Input::Unsupported`]. Всё остальное — запрос.
+/// и путь. Другие схемы (`file:`, `data:`, `javascript:` …), `http(s)`-адреса с ошибкой и
+/// абсолютные пути — [`Input::Unsupported`]. Всё остальное — запрос.
 pub fn parse_input(input: &str) -> Option<Input> {
     let text = input.trim();
     if text.is_empty() {
@@ -77,8 +80,10 @@ pub fn destination(input: &str, engine: &SearchEngine) -> Option<Destination> {
     })
 }
 
-/// `схема://…` (кроме `http` и `https`) или известная схема, за двоеточием которой
-/// сразу идёт текст: `file: not found` — запрос.
+/// `схема://…` или известная схема, за двоеточием которой сразу идёт текст:
+/// `file: not found` — запрос. Вызывается, когда ввод уже не признан адресом, поэтому
+/// `http` и `https` здесь — адреса с ошибкой (`https://example.org:99999`): в них могут
+/// быть личные данные, поисковику их не отправляем.
 fn has_unsupported_scheme(text: &str) -> bool {
     let Some((scheme, rest)) = text.split_once(':') else {
         return false;
@@ -88,7 +93,7 @@ fn has_unsupported_scheme(text: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
     let is_one_of = |list: &[&str]| list.iter().any(|s| s.eq_ignore_ascii_case(scheme));
-    if !is_scheme || is_one_of(&["http", "https"]) {
+    if !is_scheme {
         return false;
     }
     rest.starts_with("//")
@@ -117,19 +122,11 @@ fn web_address(text: &str) -> Option<String> {
     if text.contains(char::is_whitespace) {
         return None;
     }
-    let normalized = if starts_with_host(text) {
-        // core выбирает схему только по хосту с портом: в остатке он принимает
-        // `://` и `:` за схему (`example.com/?next=https://…`, `example.com:8080?x`).
-        let end = text.find(['/', '?', '#']).unwrap_or(text.len());
-        let (host, rest) = text.split_at(end);
-        normalize_user_url(host)? + rest
-    } else if text.contains("://") || text.eq_ignore_ascii_case("about:blank") {
-        // Явная схема: разрешённые отбирает core.
-        normalize_user_url(text)?
-    } else {
+    let has_scheme = text.contains("://") || text.eq_ignore_ascii_case("about:blank");
+    if !has_scheme && !starts_with_host(text) {
         return None;
-    };
-    let url = Url::parse(&normalized).ok()?;
+    }
+    let url = Url::parse(&normalize_user_url(text)?).ok()?;
     let allowed = match url.scheme() {
         "http" | "https" => url.has_host(),
         _ => url.as_str() == "about:blank",
