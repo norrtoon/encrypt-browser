@@ -1,10 +1,11 @@
 //! Разбор ввода адресной строки по файлу-образцу `input_cases.json`.
 //!
-//! `expect` — что должен вернуть Rust: `{"url"}`, `{"search"}` или `null`.
+//! `expect` — что должен вернуть Rust: `{"url"}`, `{"search"}`,
+//! `{"unsupported": true}` или `null` (пустой ввод).
 //! `newtab` есть только там, где `ui/src/newtab/input.ts` отвечает иначе
 //! (снято 22.12.2026), и здесь не проверяется.
 
-use encrypt_search::{BuiltinEngine, Input, SearchEngine, destination, parse_input};
+use encrypt_search::{BuiltinEngine, Destination, Input, SearchEngine, destination, parse_input};
 use serde_json::{Value, json};
 
 fn cases() -> Vec<Value> {
@@ -20,6 +21,7 @@ fn matches_sample_file() {
             None => Value::Null,
             Some(Input::Url(url)) => json!({ "url": url }),
             Some(Input::Search(query)) => json!({ "search": query }),
+            Some(Input::Unsupported) => json!({ "unsupported": true }),
         };
         if actual != case["expect"] {
             failures.push(format!(
@@ -59,20 +61,56 @@ fn resulting_urls_are_stable() {
     }
 }
 
+fn open(url: &str) -> Option<Destination> {
+    Some(Destination::Open(url.to_owned()))
+}
+
 #[test]
 fn destination_opens_address_or_searches() {
     let ddg = SearchEngine::Builtin(BuiltinEngine::DuckDuckGo);
+    assert_eq!(destination("github.com", &ddg), open("https://github.com/"));
     assert_eq!(
-        destination("github.com", &ddg).as_deref(),
-        Some("https://github.com/")
+        destination(" github ", &ddg),
+        open("https://duckduckgo.com/?q=github")
     );
     assert_eq!(
-        destination(" github ", &ddg).as_deref(),
-        Some("https://duckduckgo.com/?q=github")
+        destination("note: a/b", &ddg),
+        open("https://duckduckgo.com/?q=note%3A%20a%2Fb")
     );
-    assert_eq!(
-        destination("javascript:alert(1)", &ddg).as_deref(),
-        Some("https://duckduckgo.com/?q=javascript%3Aalert(1)")
-    );
-    assert_eq!(destination("  ", &ddg), None);
+}
+
+#[test]
+fn destination_tells_empty_from_unsupported() {
+    let google = SearchEngine::default();
+    assert_eq!(destination("  ", &google), None);
+    for input in [
+        "javascript:alert(1)",
+        "file:///etc/hosts",
+        "/Users/имя/файл",
+    ] {
+        assert_eq!(
+            destination(input, &google),
+            Some(Destination::Unsupported),
+            "{input}"
+        );
+    }
+}
+
+/// Ни один неподдерживаемый ввод не превращается в адрес поисковика.
+#[test]
+fn unsupported_input_never_leaves_the_browser() {
+    let google = SearchEngine::default();
+    let mut checked = 0;
+    for case in cases() {
+        if case["expect"]["unsupported"] == true {
+            let input = case["input"].as_str().expect("input");
+            assert_eq!(
+                destination(input, &google),
+                Some(Destination::Unsupported),
+                "{input:?}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 20, "only {checked} cases");
 }

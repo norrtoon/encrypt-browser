@@ -1,4 +1,4 @@
-//! Разбор ввода адресной строки: открыть адрес или искать.
+//! Разбор ввода адресной строки: открыть адрес, искать или отказать.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -7,6 +7,26 @@ use url::Url;
 
 use crate::SearchEngine;
 
+/// Схемы, которые узнаём и без `//`. Список, а не любое слово с двоеточием:
+/// `site:example.org`, `define:слово` и `note:текст` — обычные запросы.
+const UNSUPPORTED_SCHEMES: &[&str] = &[
+    "about",
+    "blob",
+    "chrome",
+    "chrome-extension",
+    "data",
+    "encrypt",
+    "file",
+    "filesystem",
+    "jar",
+    "javascript",
+    "mailto",
+    "sms",
+    "tel",
+    "vbscript",
+    "view-source",
+];
+
 /// Что ввёл пользователь.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
@@ -14,31 +34,83 @@ pub enum Input {
     Url(String),
     /// Поисковый запрос без пробелов по краям.
     Search(String),
+    /// Адрес с другой схемой или путь к файлу. Не открывается и не отправляется
+    /// поисковику: в нём может быть локальный путь или содержимое `data:`.
+    Unsupported,
 }
 
-/// Решает, адрес перед нами или запрос. `None` — ввод пустой.
+/// Куда вести по вводу.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Destination {
+    /// Открыть этот адрес: введённый или страницу поиска.
+    Open(String),
+    /// Никуда не переходить, показать «адрес не поддерживается».
+    Unsupported,
+}
+
+/// Решает, адрес перед нами, запрос или неподдерживаемый адрес. `None` — ввод пустой.
 ///
 /// Адрес — это `http(s)://…`, `about:blank` или хост без схемы: домен с точкой
 /// (в том числе кириллический), `localhost`, IPv4, IPv6 в скобках; возможны порт
-/// и путь. Всё остальное — запрос, в том числе `javascript:`, `data:`, `file:`
-/// и другие схемы: из адресной строки они не открываются никогда.
+/// и путь. Другие схемы (`file:`, `data:`, `javascript:` …) и абсолютные пути —
+/// [`Input::Unsupported`]. Всё остальное — запрос.
 pub fn parse_input(input: &str) -> Option<Input> {
     let text = input.trim();
     if text.is_empty() {
         return None;
     }
-    Some(match web_address(text) {
-        Some(url) => Input::Url(url),
-        None => Input::Search(text.to_owned()),
+    Some(if let Some(url) = web_address(text) {
+        Input::Url(url)
+    } else if has_unsupported_scheme(text) || is_local_path(text) {
+        Input::Unsupported
+    } else {
+        Input::Search(text.to_owned())
     })
 }
 
-/// Куда перейти по вводу: сам адрес или страница поиска. `None` — ввод пустой.
-pub fn destination(input: &str, engine: &SearchEngine) -> Option<String> {
+/// Куда перейти по вводу. `None` — ввод пустой.
+pub fn destination(input: &str, engine: &SearchEngine) -> Option<Destination> {
     parse_input(input).map(|parsed| match parsed {
-        Input::Url(url) => url,
-        Input::Search(query) => engine.search_url(&query),
+        Input::Url(url) => Destination::Open(url),
+        Input::Search(query) => Destination::Open(engine.search_url(&query)),
+        Input::Unsupported => Destination::Unsupported,
     })
+}
+
+/// `схема://…` (кроме `http` и `https`) или известная схема, за двоеточием которой
+/// сразу идёт текст: `file: not found` — запрос.
+fn has_unsupported_scheme(text: &str) -> bool {
+    let Some((scheme, rest)) = text.split_once(':') else {
+        return false;
+    };
+    let is_scheme = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    let is_one_of = |list: &[&str]| list.iter().any(|s| s.eq_ignore_ascii_case(scheme));
+    if !is_scheme || is_one_of(&["http", "https"]) {
+        return false;
+    }
+    rest.starts_with("//")
+        || (is_one_of(UNSUPPORTED_SCHEMES) && rest.starts_with(|c: char| !c.is_whitespace()))
+}
+
+/// Абсолютный путь: `/папка/…`, `~/…`, `C:\…`, `\\сервер\…`.
+///
+/// Одна часть (`/start`) — запрос. Хвост с пробелами остаётся путём: в именах
+/// файлов они обычны, а отправить путь поисковику хуже, чем не найти запрос.
+fn is_local_path(text: &str) -> bool {
+    if text.starts_with("~/") || text.starts_with(r"\\") {
+        return true;
+    }
+    if let [drive, b':', b'/' | b'\\', ..] = text.as_bytes() {
+        return drive.is_ascii_alphabetic();
+    }
+    text.starts_with('/')
+        && text
+            .trim_start_matches('/')
+            .split_once('/')
+            .is_some_and(|(folder, _)| !folder.contains(char::is_whitespace))
 }
 
 fn web_address(text: &str) -> Option<String> {
