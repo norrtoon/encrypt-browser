@@ -10,5 +10,18 @@ publish = false
 [dependencies]
 encrypt-core.workspace = true
 
+# Без `single-thread`: движок нужен из потока ввода-вывода CEF и из фонового потока.
+# `css-validation` отсеивает селекторы, которыми список мог бы внедрить свой CSS.
+adblock = { version = "0.14", default-features = false, features = [
+    "css-validation",
+    "embedded-domain-resolver",
+    "full-regex-handling",
+] }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
 [lints]
 workspace = true
