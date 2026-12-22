@@ -13,6 +13,7 @@
     onEvent((event) => {
       if (event.type === 'FocusAddressBar') chrome?.focusAddress(event.select)
       else if (event.type === 'AddressUnsupported') chrome?.rejectAddress()
+      else if (event.type === 'TabDropped') chrome?.placeTab(String(event.id), event.x)
     }),
   )
 </script>

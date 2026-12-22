@@ -47,6 +47,13 @@
 
   let nav: ReturnType<typeof NavBar> | undefined = $state()
 
+  let strip: ReturnType<typeof TabStrip> | undefined = $state()
+
+  /** Вкладку перенесли из другого окна и отпустили в точке `x`. */
+  export function placeTab(id: string, x: number) {
+    void strip?.placeTab(id, x)
+  }
+
   /** Фокус в адресную строку (горизонтальный режим). */
   export function focusAddress(select = false) {
     nav?.focusAddress(select)
@@ -67,6 +74,7 @@
       <SiteTint color={active?.siteColor ?? null} />
       <div class="toolbar-content">
         <TabStrip
+          bind:this={strip}
           {tabs}
           {activeId}
           {aiPanelOpen}
@@ -75,6 +83,8 @@
           onclose={actions.onclose}
           onadd={actions.onadd}
           onreorder={actions.onreorder}
+          ondragout={actions.ondragout}
+          onplace={actions.onplace}
           onmove={actions.onmove}
           ontogglemute={actions.ontogglemute}
           ontabmenu={actions.ontabmenu}

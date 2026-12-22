@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { dragTo, edgeSpeed, type Span } from './sortable'
+import { dragTo, dropIndex, edgeSpeed, isDraggedOut, type Span } from './sortable'
 
 /** Список с зазором 2px, как в полосе вкладок; начало не в нуле, как на экране. */
 function row(sizes: number[], origin = 78): Span[] {
@@ -95,5 +95,27 @@ describe('edgeSpeed', () => {
   test('в узком окне середина остаётся спокойной', () => {
     expect(edgeSpeed(130, { start: 100, size: 60 })).toBe(0)
     expect(edgeSpeed(100, { start: 100, size: 60 })).toBe(-1200)
+  })
+})
+
+describe('вытаскивание из списка', () => {
+  const area = { left: 0, top: 0, right: 1000, bottom: 40 }
+
+  test('начинается с запасом за любым краем', () => {
+    expect(isDraggedOut(500, 20, area)).toBe(false)
+    expect(isDraggedOut(500, 60, area)).toBe(false)
+    expect(isDraggedOut(500, 70, area)).toBe(true)
+    expect(isDraggedOut(500, -30, area)).toBe(true)
+    expect(isDraggedOut(-30, 20, area)).toBe(true)
+    expect(isDraggedOut(1030, 20, area)).toBe(true)
+  })
+
+  test('место в другой полосе — по серединам вкладок', () => {
+    const tabs = [0, 100, 200].map((start) => ({ start, size: 98 }))
+    expect(dropIndex(tabs, 10)).toBe(0)
+    expect(dropIndex(tabs, 60)).toBe(1)
+    expect(dropIndex(tabs, 210)).toBe(2)
+    expect(dropIndex(tabs, 900)).toBe(3)
+    expect(dropIndex([], 5)).toBe(0)
   })
 })

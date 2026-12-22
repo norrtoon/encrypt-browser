@@ -12,7 +12,7 @@
 | Ядро → UI | `frame.execute_java_script("window.__encryptReceive(<json>)")` только в главном фрейме служебной вьюшки |
 | Типы | crate `ipc` (`Command`, `Event`), копия типов в `ui/src/chrome/ipc.ts` |
 
-Команды (навигационные — для активной вкладки): `Back`, `Forward`, `Reload`, `Stop`, `Navigate { url }` (`url` — адрес или запрос, [search.md](search.md)), `NewTab { url? }`, `NewWindow`, `ReopenClosed`, `CloseTab { id }`, `ActivateTab { id, keepFocus? }`, `MoveTab { id, index }`, `SetTabMuted { id, muted }`, `ShowTabMenu { id, x, y }`. События: `TabsChanged { tabs, active }`, `TabUpdated { tab }`, `FocusAddressBar { select }`, `AddressUnsupported`, `FullscreenChanged { fullscreen, content }` ([fullscreen.md](fullscreen.md)). Формат — JSON, тег `type`, поля событий в camelCase. Вкладки — [tabs.md](tabs.md).
+Команды (навигационные — для активной вкладки): `Back`, `Forward`, `Reload`, `Stop`, `Navigate { url }` (`url` — адрес или запрос, [search.md](search.md)), `NewTab { url? }`, `NewWindow`, `ReopenClosed`, `CloseTab { id }`, `ActivateTab { id, keepFocus? }`, `MoveTab { id, index }`, `DropTab { id, x, y }`, `SetTabMuted { id, muted }`, `ShowTabMenu { id, x, y }`. События: `TabsChanged { tabs, active }`, `TabUpdated { tab }`, `TabDropped { id, x }`, `FocusAddressBar { select }`, `AddressUnsupported`, `FullscreenChanged { fullscreen, content }` ([fullscreen.md](fullscreen.md)). Формат — JSON, тег `type`, поля событий в camelCase. Вкладки — [tabs.md](tabs.md).
 
 ## Почему так
 

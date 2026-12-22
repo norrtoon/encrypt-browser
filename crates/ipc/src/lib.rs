@@ -63,6 +63,13 @@ pub enum Command {
         id: TabId,
         index: usize,
     },
+    /// Вкладку вытащили из полосы и отпустили в точке служебной вьюшки (она может быть и
+    /// за её пределами). Ядро открывает её в новом окне или переносит в полосу другого.
+    DropTab {
+        id: TabId,
+        x: i32,
+        y: i32,
+    },
     /// Выключить или включить звук вкладки.
     SetTabMuted {
         id: TabId,
@@ -89,6 +96,9 @@ pub enum Event {
         tabs: Vec<Tab>,
         active: Option<TabId>,
     },
+    /// Вкладку перенесли из другого окна и отпустили в точке `x` служебной вьюшки: место
+    /// среди вкладок знает интерфейс, он отвечает `MoveTab`. Приходит после `TabsChanged`.
+    TabDropped { id: TabId, x: i32 },
     /// Изменилось состояние одной вкладки (адрес, заголовок, загрузка …).
     TabUpdated { tab: Tab },
     /// Поставить фокус в адресную строку (новая вкладка, Cmd+L). `select` — выделить
@@ -187,6 +197,14 @@ mod tests {
         assert_eq!(
             Command::decode(r#"{"type":"CloseTab","id":3}"#).ok(),
             Some(Command::CloseTab { id: TabId(3) })
+        );
+        assert_eq!(
+            Command::decode(r#"{"type":"DropTab","id":3,"x":-5,"y":300}"#).ok(),
+            Some(Command::DropTab {
+                id: TabId(3),
+                x: -5,
+                y: 300
+            })
         );
         assert_eq!(
             Command::decode(r#"{"type":"ActivateTab","id":4}"#).ok(),

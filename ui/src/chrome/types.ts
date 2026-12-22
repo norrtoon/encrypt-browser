@@ -48,6 +48,10 @@ export interface ChromeActions {
   onclose: (id: string) => void
   onadd: () => void
   onreorder: (ids: string[]) => void
+  /** Вкладку вытащили из полосы и отпустили в точке окна (может быть за его краем). */
+  ondragout?: (id: string, x: number, y: number) => void
+  /** Место вкладки, перенесённой из другого окна. */
+  onplace?: (id: string, index: number) => void
   onmove: (id: string, delta: -1 | 1) => void
   ontogglemute: (id: string) => void
   /** Контекстное меню вкладки в точке окна. */

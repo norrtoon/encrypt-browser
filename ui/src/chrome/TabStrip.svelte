@@ -3,7 +3,7 @@
   import IconButton from './IconButton.svelte'
   import { handleTabKey } from './keyboard'
   import { ghostOut, playFlip, snapshot } from './motion'
-  import { sortable } from './sortable'
+  import { dropIndex, sortable } from './sortable'
   import Tab from './Tab.svelte'
   import type { TabData } from './types'
 
@@ -16,6 +16,8 @@
     onclose,
     onadd,
     onreorder,
+    ondragout,
+    onplace,
     onmove,
     ontogglemute,
     ontabmenu,
@@ -31,6 +33,10 @@
     onclose: (id: string) => void
     onadd: () => void
     onreorder: (ids: string[]) => void
+    /** Вкладку вытащили из полосы и отпустили в точке окна. */
+    ondragout?: (id: string, x: number, y: number) => void
+    /** Место вкладки, перенесённой из другого окна. */
+    onplace?: (id: string, index: number) => void
     /** Сдвиг вкладки с клавиатуры (Alt+Shift+←/→). */
     onmove: (id: string, delta: -1 | 1) => void
     ontogglemute: (id: string) => void
@@ -87,6 +93,16 @@
   function reorder(ids: string[]) {
     settledByDrag = true
     onreorder(ids)
+  }
+
+  /** Ставит вкладку, перенесённую из другого окна, туда, где её отпустили. */
+  export async function placeTab(id: string, x: number) {
+    await tick()
+    const spans = tabs.filter((t) => t.id !== id).map((t) => {
+      const r = strip!.querySelector(`#tab-${t.id}`)!.getBoundingClientRect()
+      return { start: r.left, size: r.width }
+    })
+    onplace?.(id, dropIndex(spans, x))
   }
 
   /* ---- Переполнение: прокрутка колесом и мягкие края ---- */
@@ -154,7 +170,7 @@
 
   <div class="tabs" role="tablist" aria-label="Вкладки" aria-orientation="horizontal">
     {#if pinned.length}
-      <div class="pinned-list" use:sortable={{ axis: 'x', onreorder: reorder }}>
+      <div class="pinned-list" use:sortable={{ axis: 'x', onreorder: reorder, ondragout, outside: '.strip' }}>
         {#each pinned as tab (tab.id)}
           <Tab
             {tab}
@@ -179,7 +195,7 @@
       onscroll={measureOverflow}
       {onwheel}
     >
-      <div class="list" bind:this={list} use:sortable={{ axis: 'x', onreorder: reorder }}>
+      <div class="list" bind:this={list} use:sortable={{ axis: 'x', onreorder: reorder, ondragout, outside: '.strip' }}>
         {#each regular as tab (tab.id)}
           <Tab
             {tab}
@@ -329,5 +345,10 @@
 
   .strip :global(.dragging) {
     z-index: 2;
+  }
+
+  /* Вытащена из полосы: отпустят — уедет в другое окно. */
+  .strip :global(.dragged-out) {
+    opacity: 0.45;
   }
 </style>

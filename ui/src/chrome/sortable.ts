@@ -9,6 +9,8 @@
  * с новым порядком id, а элемент доезжает до своего места через FLIP.
  * Перетаскивание начинается после сдвига на 4px, так что обычный клик
  * по-прежнему выбирает вкладку. Esc отменяет перетаскивание.
+ * С `ondragout` элемент можно вытащить из списка: за его пределами он бледнеет (класс
+ * `dragged-out`), соседи возвращаются, а после отпускания вызывается `ondragout`.
  * У края прокручиваемого списка, за которым есть ещё элементы, список прокручивается сам.
  */
 import { tick } from 'svelte'
@@ -18,6 +20,10 @@ import { playFlip, snapshot } from './motion'
 export interface SortableOptions {
   axis: 'x' | 'y'
   onreorder: (ids: string[]) => void
+  /** Элемент отпустили за пределами `outside` в точке окна (`x`, `y`). */
+  ondragout?: (id: string, x: number, y: number) => void
+  /** Селектор предка, за пределами которого элемент считается вытащенным. */
+  outside?: string
   disabled?: boolean
 }
 
@@ -52,6 +58,19 @@ export function dragTo(spans: readonly Span[], index: number, moved: number): { 
   return { delta, target }
 }
 
+/** Куда среди элементов `spans` встанет новый, отпущенный в точке `pointer`. */
+export function dropIndex(spans: readonly Span[], pointer: number): number {
+  return spans.filter((span) => span.start + span.size / 2 < pointer).length
+}
+
+/** На сколько нужно увести указатель за край, чтобы вытащить элемент, px. */
+const DRAG_OUT = 24
+
+/** Указатель вытащил элемент за пределы `area` (с запасом, чтобы не вытащить случайно). */
+export function isDraggedOut(x: number, y: number, area: { left: number; top: number; right: number; bottom: number }): boolean {
+  return x < area.left - DRAG_OUT || x > area.right + DRAG_OUT || y < area.top - DRAG_OUT || y > area.bottom + DRAG_OUT
+}
+
 /** Полоса у края, где список прокручивается сам, px. */
 const EDGE = 56
 /** Наибольшая скорость прокрутки, px/с: у самого края и за ним. */
@@ -84,6 +103,8 @@ export const sortable: Action<HTMLElement, SortableOptions> = (node, initial) =>
     scroller: HTMLElement | null
     index: number
     target: number
+    /** Элемент вытащили за пределы списка. */
+    out: boolean
   } | null = null
   let suppressClick = false
   /** Последнее положение указателя вдоль оси: нужно, когда список прокрутили, не двигая мышь. */
@@ -120,7 +141,7 @@ export const sortable: Action<HTMLElement, SortableOptions> = (node, initial) =>
   function begin(item: HTMLElement) {
     const items = ownItems()
     const index = items.indexOf(item)
-    drag = { el: item, items, spans: items.map(spanOf), origin: spanOf(node).start, scroller: findScroller(), index, target: index }
+    drag = { el: item, items, spans: items.map(spanOf), origin: spanOf(node).start, scroller: findScroller(), index, target: index, out: false }
     node.classList.add('sorting')
     item.classList.add('dragging')
     window.addEventListener('keydown', onKey)
@@ -136,8 +157,20 @@ export const sortable: Action<HTMLElement, SortableOptions> = (node, initial) =>
       begin(start.item)
     }
     pointer = pos(e)
+    setOut(isOut(e))
     follow()
     if (!frame && scrollSpeed()) startScroll()
+  }
+
+  function isOut(e: PointerEvent): boolean {
+    const area = opts.ondragout && node.closest(opts.outside ?? '[data-sortable]')
+    return !!area && isDraggedOut(e.clientX, e.clientY, area.getBoundingClientRect())
+  }
+
+  function setOut(out: boolean) {
+    if (!drag || drag.out === out) return
+    drag.out = out
+    drag.el.classList.toggle('dragged-out', out)
   }
 
   /** Ближайший предок, который прокручивается вдоль оси. */
@@ -153,7 +186,7 @@ export const sortable: Action<HTMLElement, SortableOptions> = (node, initial) =>
 
   /** Скорость прокрутки сейчас; 0 — не у края или в ту сторону элементов больше нет. */
   function scrollSpeed(): number {
-    if (!start || !drag?.scroller) return 0
+    if (!start || !drag?.scroller || drag.out) return 0
     const view = spanOf(drag.scroller)
     const speed = edgeSpeed(pointer, view)
     // Взяли вкладку, которая уже была у края, и ведут от него: прокрутка только помешает.
@@ -200,7 +233,9 @@ export const sortable: Action<HTMLElement, SortableOptions> = (node, initial) =>
     if (!start || !drag) return
     const d = drag
     const scrolled = d.origin - spanOf(node).start
-    const { delta, target } = dragTo(d.spans, d.index, pointer - (opts.axis === 'x' ? start.x : start.y) + scrolled)
+    // Вытащенный элемент возвращается на место: оттуда его и заберут.
+    const moved = d.out ? 0 : pointer - (opts.axis === 'x' ? start.x : start.y) + scrolled
+    const { delta, target } = dragTo(d.spans, d.index, moved)
     d.el.style.transform = translate(delta)
     if (target === d.target) return
     d.target = target
@@ -220,6 +255,12 @@ export const sortable: Action<HTMLElement, SortableOptions> = (node, initial) =>
   async function onPointerUp(e: PointerEvent) {
     if (!start || e.pointerId !== start.pointerId) return
     const d = drag
+    if (d?.out) {
+      const id = d.el.dataset.sortId!
+      cancel()
+      opts.ondragout?.(id, e.clientX, e.clientY)
+      return
+    }
     reset()
     if (!d) return
     suppressClick = true
@@ -266,7 +307,7 @@ export const sortable: Action<HTMLElement, SortableOptions> = (node, initial) =>
     window.removeEventListener('keydown', onKey)
     window.removeEventListener('scroll', follow, true)
     if (drag) {
-      drag.el.classList.remove('dragging')
+      drag.el.classList.remove('dragging', 'dragged-out')
       node.classList.remove('sorting')
     }
     drag = null

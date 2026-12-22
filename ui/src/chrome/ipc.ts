@@ -42,6 +42,8 @@ export type Command =
   /** `keepFocus` — не переводить фокус на страницу (выбор стрелками в полосе). */
   | { type: 'ActivateTab'; id: number; keepFocus?: boolean }
   | { type: 'MoveTab'; id: number; index: number }
+  /** Вкладку вытащили из полосы и отпустили в точке интерфейса (может быть за его краем). */
+  | { type: 'DropTab'; id: number; x: number; y: number }
   | { type: 'SetTabMuted'; id: number; muted: boolean }
   /** Меню вкладки в точке интерфейса (пункты показывает и выполняет ядро). */
   | { type: 'ShowTabMenu'; id: number; x: number; y: number }
@@ -61,6 +63,8 @@ export type IpcEvent =
       active: number | null
     }
   | { type: 'TabUpdated'; tab: TabInfo }
+  /** Вкладку перенесли из другого окна и отпустили в точке `x`: её место выбирает полоса. */
+  | { type: 'TabDropped'; id: number; x: number }
   /** Поставить фокус в адресную строку (новая вкладка, Cmd+L). `select` — выделить
    *  текст, даже если фокус уже там. */
   | { type: 'FocusAddressBar'; select: boolean }

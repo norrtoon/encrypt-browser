@@ -16,7 +16,7 @@ use encrypt_core::icon_color::{self, IconColors};
 use encrypt_core::tabs::{IdGen, Insert, Tab, TabId, Window as TabStrip, WindowId};
 use encrypt_core::{NEW_TAB_URL, is_new_tab_url};
 use encrypt_ipc::{COMMAND_MESSAGE, Command, Event, UI_START_URL};
-use encrypt_platform::{macos, macos_hint};
+use encrypt_platform::{macos, macos_hint, macos_window};
 use encrypt_search::{Destination, SearchEngine, SearchSettings, destination};
 use encrypt_storage::settings::Settings;
 
@@ -78,6 +78,7 @@ const VK_DIGITS: std::ops::RangeInclusive<i32> = 0x31..=0x39;
 const REPEAT_FLAG: u32 = 1 << 13;
 
 /// Браузер вкладки: вьюшка есть сразу, браузер появляется в `on_after_created`.
+#[derive(Clone)]
 struct TabView {
     id: TabId,
     view: BrowserView,
@@ -824,6 +825,170 @@ fn remove_tab(id: TabId) {
     }
 }
 
+/// Вынимает вкладку из окна, не закрывая: браузер и страница живут дальше. Дальше вкладку
+/// нужно поставить в другое окно (`put_tab`). `None` — вкладки уже нет или её окно
+/// закрывается.
+fn take_tab(id: TabId) -> Option<(Tab, TabView)> {
+    let (tab, view, window_id, window, was_active, empty) = {
+        let mut state = state();
+        let window = state.window_of_mut(id).filter(|window| !window.closing)?;
+        let index = window.tabs.iter().position(|tab| tab.id == id)?;
+        let was_active = window.strip.active_tab() == Some(id);
+        let tab = window.strip.close(id)?;
+        let view = window.tabs.remove(index);
+        let empty = window.strip.is_empty();
+        (
+            tab,
+            view,
+            window.id,
+            window.window.clone(),
+            was_active,
+            empty,
+        )
+    };
+    let mut child = View::from(&view.view);
+    child.set_visible(0);
+    if let Some(window) = &window {
+        window.remove_child_view(Some(&mut child));
+    }
+    if !empty {
+        push_tabs(window_id);
+        if was_active {
+            show_active_tab(window_id, false);
+        }
+    } else if let Some(window) = window {
+        // Унесли единственную вкладку: пустое окно не нужно.
+        window.close();
+    }
+    // Вкладка, из которой открыли эту, осталась в другом окне.
+    let tab = Tab {
+        opener: None,
+        ..tab
+    };
+    Some((tab, view))
+}
+
+/// Ставит вынутую вкладку в конец окна и показывает её.
+fn put_tab(window_id: WindowId, tab: Tab, view: TabView) {
+    let id = tab.id;
+    let mut child = View::from(&view.view);
+    let window = {
+        let mut state = state();
+        let Some(state) = state.window_mut(window_id) else {
+            return;
+        };
+        state.tabs.push(view);
+        state.strip.insert(tab, Insert::End, true);
+        state.window.clone()
+    };
+    let Some(window) = window else {
+        return;
+    };
+    window.add_child_view(Some(&mut child));
+    if let Some(layout) = window
+        .get_layout()
+        .and_then(|layout| layout.as_box_layout())
+    {
+        layout.set_flex_for_view(Some(&mut child), 1);
+    }
+    push_tabs(window_id);
+    show_active_tab(window_id, true);
+    if debug_tabs() {
+        eprintln!(
+            "[encrypt] tabs: tab {} moved to window {}",
+            id.0, window_id.0
+        );
+    }
+}
+
+/// Переносит вкладку в новое окно: у точки экрана `cursor`, а без неё — рядом с прежним.
+/// Единственная вкладка и так в отдельном окне.
+fn detach_tab(id: TabId, cursor: Option<(i32, i32)>) {
+    let started = Instant::now();
+    let (window, single, size) = {
+        let state = state();
+        let Some(window) = state.window_of(id) else {
+            return;
+        };
+        (
+            window.window.clone(),
+            window.strip.len() == 1,
+            state.window_size,
+        )
+    };
+    let (Some(window), false) = (window, single) else {
+        return;
+    };
+    let bounds = match cursor {
+        None => bounds_next_to(&window),
+        Some((x, y)) => {
+            // Полноэкранный размер новому окну не подходит.
+            let size = if is_fullscreen(&window) {
+                size
+            } else {
+                let bounds = window.bounds();
+                (bounds.width, bounds.height)
+            };
+            let area = display_get_nearest_point(Some(&Point { x, y }), 0)
+                .map(|display| to_bounds(&display.work_area()));
+            Some(bounds_at_cursor((x, y), size, area))
+        }
+    };
+    let Some(moved) = take_tab(id) else {
+        return;
+    };
+    create_window(WindowInit {
+        tabs: Vec::new(),
+        moved: Some(moved),
+        active: 0,
+        bounds,
+        started,
+    });
+}
+
+/// Вкладку отпустили за пределами полосы, в точке (`x`, `y`) служебной вьюшки: над полосой
+/// другого окна она встаёт в него, иначе открывается в новом окне.
+fn drop_tab(id: TabId, x: i32, y: i32) {
+    let (window, others) = {
+        let state = state();
+        let Some(own) = state.window_of(id) else {
+            return;
+        };
+        let others: Vec<(WindowId, Window)> = state
+            .windows
+            .iter()
+            .filter(|window| window.id != own.id && !window.closing && !window.content_fullscreen)
+            .filter_map(|window| Some((window.id, window.window.clone()?)))
+            .collect();
+        (own.window.clone(), others)
+    };
+    let Some(window) = window else {
+        return;
+    };
+    // Служебная вьюшка стоит в левом верхнем углу окна.
+    let origin = window.client_area_bounds_in_screen();
+    let (x, y) = (origin.x.saturating_add(x), origin.y.saturating_add(y));
+    let top = macos_window::number_at(x, y);
+    let target = others.into_iter().find_map(|(id, window)| {
+        // SAFETY: окно живо, `window_handle` на macOS — его NSView.
+        let number = unsafe { macos_window::number_of(window.window_handle().cast()) };
+        let area = window.client_area_bounds_in_screen();
+        let over_bar =
+            top.is_some() && number == top && (area.y..area.y + UI_BAR_HEIGHT).contains(&y);
+        over_bar.then_some((id, x - area.x))
+    });
+    let Some((target, x)) = target else {
+        detach_tab(id, Some((x, y)));
+        return;
+    };
+    let Some((tab, view)) = take_tab(id) else {
+        return;
+    };
+    put_tab(target, tab, view);
+    send_to_ui(target, &Event::TabDropped { id, x });
+    raise_window(target);
+}
+
 /// Меняет полосу окна, в котором стоит вкладка, и сообщает интерфейсу.
 fn change_strip(id: TabId, change: impl FnOnce(&mut TabStrip) -> Option<usize>) {
     let changed = state()
@@ -857,16 +1022,21 @@ fn set_tab_muted(id: TabId, muted: bool) {
 const MENU_PIN: i32 = 26500;
 const MENU_MUTE: i32 = 26501;
 const MENU_CLOSE: i32 = 26502;
+const MENU_NEW_WINDOW: i32 = 26503;
 
 /// Показывает меню вкладки в точке (`x`, `y`) служебной вьюшки. Меню системное: вьюшка
 /// интерфейса ниже меню, и нарисованное в ней обрезалось бы.
 fn show_tab_menu(id: TabId, x: i32, y: i32) {
-    let (tab, window) = {
+    let (tab, window, single) = {
         let state = state();
         let Some(window) = state.window_of(id) else {
             return;
         };
-        (window.strip.tab(id).cloned(), window.window.clone())
+        (
+            window.strip.tab(id).cloned(),
+            window.window.clone(),
+            window.strip.len() == 1,
+        )
     };
     let (Some(tab), Some(window)) = (tab, window) else {
         return;
@@ -894,6 +1064,8 @@ fn show_tab_menu(id: TabId, x: i32, y: i32) {
         },
     );
     menu.add_separator();
+    add(MENU_NEW_WINDOW, "Перенести в новое окно");
+    menu.set_enabled(MENU_NEW_WINDOW, i32::from(!single));
     add(MENU_CLOSE, "Закрыть вкладку");
     // Служебная вьюшка стоит в левом верхнем углу окна.
     let origin = window.client_area_bounds_in_screen();
@@ -927,6 +1099,7 @@ wrap_menu_model_delegate! {
             match command_id {
                 MENU_PIN => set_tab_pinned(id, !tab.pinned),
                 MENU_MUTE => set_tab_muted(id, !tab.muted),
+                MENU_NEW_WINDOW => detach_tab(id, None),
                 MENU_CLOSE => close_tab(id),
                 _ => {}
             }
@@ -1142,6 +1315,7 @@ fn command_tab(command: &Command) -> Option<TabId> {
         Command::CloseTab { id }
         | Command::ActivateTab { id, .. }
         | Command::MoveTab { id, .. }
+        | Command::DropTab { id, .. }
         | Command::SetTabMuted { id, .. }
         | Command::ShowTabMenu { id, .. } => Some(*id),
         Command::Back
@@ -1230,6 +1404,7 @@ fn handle_command(window: WindowId, command: Command) {
         Command::CloseTab { id } => close_tab(id),
         Command::ActivateTab { id, keep_focus } => activate_tab(id, !keep_focus),
         Command::MoveTab { id, index } => move_tab(id, index),
+        Command::DropTab { id, x, y } => drop_tab(id, x, y),
         Command::SetTabMuted { id, muted } => set_tab_muted(id, muted),
         Command::ShowTabMenu { id, x, y } => show_tab_menu(id, x, y),
     }
@@ -1569,6 +1744,8 @@ wrap_browser_process_handler! {
 #[derive(Clone)]
 struct WindowInit {
     tabs: Vec<Tab>,
+    /// Вкладка, перенесённая из другого окна, вместо `tabs`.
+    moved: Option<(Tab, TabView)>,
     active: usize,
     bounds: Option<Bounds>,
     started: Instant,
@@ -1579,19 +1756,35 @@ pub fn new_window() {
     let window = state()
         .recent_window()
         .and_then(|window| window.window.clone());
-    let bounds = window
-        .filter(|window| !is_fullscreen(window))
-        .map(|window| {
-            let area = window.display().map(|display| display.work_area());
-            cascade(to_bounds(&window.bounds()), area.as_ref().map(to_bounds))
-        });
+    let bounds = window.as_ref().and_then(bounds_next_to);
     open_window(vec![tab_to_open(None)], 0, bounds);
+}
+
+/// Место нового окна рядом с `window`; от полноэкранного окна отступать нечего.
+fn bounds_next_to(window: &Window) -> Option<Bounds> {
+    if is_fullscreen(window) {
+        return None;
+    }
+    let area = window.display().map(|display| display.work_area());
+    Some(cascade(
+        to_bounds(&window.bounds()),
+        area.as_ref().map(to_bounds),
+    ))
 }
 
 /// Создаёт окно браузера: полоса интерфейса сверху, вкладки `tabs` под ней. `bounds` —
 /// место на экране, иначе по центру.
 fn open_window(tabs: Vec<Tab>, active: usize, bounds: Option<Bounds>) -> WindowId {
-    let started = Instant::now();
+    create_window(WindowInit {
+        tabs,
+        moved: None,
+        active,
+        bounds,
+        started: Instant::now(),
+    })
+}
+
+fn create_window(init: WindowInit) -> WindowId {
     let (id, ui_url, size) = {
         let mut state = state();
         let id = state.ids.next_window();
@@ -1610,12 +1803,6 @@ fn open_window(tabs: Vec<Tab>, active: usize, bounds: Option<Bounds>) -> WindowI
         None,
         Some(&mut UiViewDelegate::new()),
     );
-    let init = WindowInit {
-        tabs,
-        active,
-        bounds,
-        started,
-    };
     let mut window_delegate = EncryptWindowDelegate::new(
         id.0,
         RefCell::new(ui_view),
@@ -1654,6 +1841,20 @@ fn cascade((x, y, width, height): Bounds, area: Option<Bounds>) -> Bounds {
         }
         _ => (left, top, width, height),
     }
+}
+
+/// Где в новом окне оказывается курсор: на первой вкладке, правее кнопок окна.
+const TAB_GRIP: (i32, i32) = (140, TAB_STRIP_HEIGHT / 2);
+
+/// Место окна размером `size` для вкладки, отпущенной в точке экрана `cursor`: вкладка под
+/// курсором, но полоса окна не уходит за край экрана `area`.
+fn bounds_at_cursor(cursor: (i32, i32), size: (i32, i32), area: Option<Bounds>) -> Bounds {
+    let (mut x, mut y) = (cursor.0 - TAB_GRIP.0, cursor.1 - TAB_GRIP.1);
+    if let Some((ax, ay, aw, ah)) = area {
+        x = x.min(ax + aw - size.0).max(ax);
+        y = y.min(ay + ah - size.1).max(ay);
+    }
+    (x, y, size.0, size.1)
 }
 
 /// Открывает в новом окне его вкладки. Активную — первой: она видна сразу, остальные
@@ -1727,11 +1928,20 @@ wrap_window_delegate! {
                 state().popups.push((id, window.clone()));
             }
             let init = self.init.take();
-            let (tabs, active, bounds, started) = match init {
-                Some(init) => (init.tabs, init.active, init.bounds, Some(init.started)),
-                None => (Vec::new(), 0, None, None),
+            let (tabs, moved, active, bounds, started) = match init {
+                Some(init) => (
+                    init.tabs,
+                    init.moved,
+                    init.active,
+                    init.bounds,
+                    Some(init.started),
+                ),
+                None => (Vec::new(), None, 0, None, None),
             };
             fill_window(id, tabs, active);
+            if let Some((tab, view)) = moved {
+                put_tab(id, tab, view);
+            }
             match bounds {
                 Some((x, y, width, height)) => {
                     window.set_bounds(Some(&Rect { x, y, width, height }));
@@ -2749,6 +2959,31 @@ mod tests {
         assert_eq!(cascade((80, 50, 1280, 800), screen), (104, 74, 1280, 800));
         assert_eq!(cascade((150, 50, 1280, 800), screen), (0, 25, 1280, 800));
         assert_eq!(cascade((10, 10, 100, 100), None), (34, 34, 100, 100));
+    }
+
+    #[test]
+    fn torn_off_window_appears_under_the_cursor() {
+        let screen = Some((0, 25, 1440, 875));
+        let size = (800, 600);
+        assert_eq!(
+            bounds_at_cursor((500, 200), size, screen),
+            (360, 180, 800, 600)
+        );
+        // У края экрана окно остаётся на нём целиком.
+        assert_eq!(bounds_at_cursor((10, 30), size, screen), (0, 25, 800, 600));
+        assert_eq!(
+            bounds_at_cursor((1430, 890), size, screen),
+            (640, 300, 800, 600)
+        );
+        // Окно больше экрана: виден левый верхний угол с кнопками.
+        assert_eq!(
+            bounds_at_cursor((700, 400), (2000, 1000), screen),
+            (0, 25, 2000, 1000)
+        );
+        assert_eq!(
+            bounds_at_cursor((500, 200), size, None),
+            (360, 180, 800, 600)
+        );
     }
 
     #[test]

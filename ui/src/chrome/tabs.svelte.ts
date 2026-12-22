@@ -88,6 +88,9 @@ export const actions: ChromeActions = {
   onclose: (id) => send({ type: 'CloseTab', id: Number(id) }),
   onadd: () => send({ type: 'NewTab' }),
   onreorder: reorder,
+  ondragout: (id, x, y) =>
+    send({ type: 'DropTab', id: Number(id), x: Math.round(x), y: Math.round(y) }),
+  onplace: moveTab,
   onmove: (id, delta) => {
     const from = browser.tabs.findIndex((tab) => tab.id === id)
     const neighbor = browser.tabs[from + delta]
