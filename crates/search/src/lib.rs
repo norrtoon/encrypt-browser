@@ -6,8 +6,10 @@
 
 mod engines;
 mod input;
+mod settings;
 mod suggest;
 
 pub use engines::{BuiltinEngine, CustomEngine, SearchEngine, TemplateError};
 pub use input::{Destination, Input, destination, parse_input};
+pub use settings::SearchSettings;
 pub use suggest::{Candidate, Source, Suggestion, suggest};
