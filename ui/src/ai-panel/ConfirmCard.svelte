@@ -39,9 +39,8 @@
           ? `Перейти на ${host(request.targetUrl)}?`
           : 'Выполнить код на странице?',
   )
+  /** Покупка, код и форма на другой сайт: спрашиваем каждый раз, рамка и кнопка янтарные, а не цвета ИИ. */
   const strict = $derived(!decisionsFor(request).includes('site'))
-  /** Покупка и код: необратимо, поэтому кнопка янтарная, а не цвета ИИ. */
-  const risky = $derived(request.kind === 'purchase' || request.kind === 'script')
   const pending = $derived(status === 'pending')
 
   let armed = $state(false)
@@ -127,7 +126,7 @@
       <button
         type="button"
         class="btn primary"
-        class:risky
+        class:risky={strict}
         aria-disabled={!armed}
         onclick={() => allow('once')}
         onkeydown={(e) => key(e, 'once')}>Разрешить один раз</button
