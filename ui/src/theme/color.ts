@@ -62,27 +62,27 @@ export function rgbToOklch(c: Rgb): Oklch {
   return { l: L, c: Math.hypot(A, B), h: h < 0 ? h + 360 : h }
 }
 
-/** Прямое преобразование, результат может выйти за пределы sRGB. */
-function oklchToRgbUnclamped({ l, c, h }: Oklch): Rgb {
-  const rad = (h * Math.PI) / 180
-  const A = c * Math.cos(rad)
-  const B = c * Math.sin(rad)
+/** OKLab → линейный sRGB, результат может выйти за пределы гамута. */
+function oklabToLinear(l: number, A: number, B: number): Rgb {
   const l_ = l + 0.3963377774 * A + 0.2158037573 * B
   const m_ = l - 0.1055613458 * A - 0.0638541728 * B
   const s_ = l - 0.0894841775 * A - 1.291485548 * B
-  const L = l_ ** 3
-  const M = m_ ** 3
-  const S = s_ ** 3
+  const L = l_ * l_ * l_
+  const M = m_ * m_ * m_
+  const S = s_ * s_ * s_
   return {
-    r: toGamma(4.0767416621 * L - 3.3077115913 * M + 0.2309699292 * S),
-    g: toGamma(-1.2684380046 * L + 2.6097574011 * M - 0.3413193965 * S),
-    b: toGamma(-0.0041960863 * L - 0.7034186147 * M + 1.707614701 * S),
+    r: 4.0767416621 * L - 3.3077115913 * M + 0.2309699292 * S,
+    g: -1.2684380046 * L + 2.6097574011 * M - 0.3413193965 * S,
+    b: -0.0041960863 * L - 0.7034186147 * M + 1.707614701 * S,
   }
 }
 
+/** Допуск 1e-4 в гамма-пространстве, переведённый в линейное: так в поиске не нужны степени. */
 const EPS = 1e-4
+const LINEAR_MIN = -EPS / 12.92
+const LINEAR_MAX = toLinear(1 + EPS)
 const inGamut = (c: Rgb) =>
-  c.r >= -EPS && c.r <= 1 + EPS && c.g >= -EPS && c.g <= 1 + EPS && c.b >= -EPS && c.b <= 1 + EPS
+  c.r >= LINEAR_MIN && c.r <= LINEAR_MAX && c.g >= LINEAR_MIN && c.g <= LINEAR_MAX && c.b >= LINEAR_MIN && c.b <= LINEAR_MAX
 
 /**
  * OKLCH → sRGB. Если цвет вне гамута, уменьшает хрому при тех же светлоте и тоне
@@ -90,13 +90,18 @@ const inGamut = (c: Rgb) =>
  */
 export function oklchToRgb(color: Oklch): Rgb {
   const l = clamp01(color.l)
-  let rgb = oklchToRgbUnclamped({ ...color, l })
+  const rad = (color.h * Math.PI) / 180
+  const cos = Math.cos(rad)
+  const sin = Math.sin(rad)
+  const withChroma = (c: number) => oklabToLinear(l, c * cos, c * sin)
+
+  let rgb = withChroma(color.c)
   if (!inGamut(rgb)) {
     let lo = 0
     let hi = color.c
     for (let i = 0; i < 20; i++) {
       const mid = (lo + hi) / 2
-      const candidate = oklchToRgbUnclamped({ l, c: mid, h: color.h })
+      const candidate = withChroma(mid)
       if (inGamut(candidate)) {
         lo = mid
         rgb = candidate
@@ -104,9 +109,9 @@ export function oklchToRgb(color: Oklch): Rgb {
         hi = mid
       }
     }
-    if (!inGamut(rgb)) rgb = oklchToRgbUnclamped({ l, c: 0, h: color.h })
+    if (!inGamut(rgb)) rgb = withChroma(0)
   }
-  return { r: clamp01(rgb.r), g: clamp01(rgb.g), b: clamp01(rgb.b) }
+  return { r: clamp01(toGamma(rgb.r)), g: clamp01(toGamma(rgb.g)), b: clamp01(toGamma(rgb.b)) }
 }
 
 /** Относительная яркость по WCAG. */
@@ -116,12 +121,15 @@ export function luminance(c: Rgb): number {
 
 /** Контраст по WCAG, 1..21. Считается по цветам, округлённым до 8 бит, как их увидит браузер. */
 export function contrast(a: Rgb, b: Rgb): number {
-  const la = luminance(quantize(a))
-  const lb = luminance(quantize(b))
+  const la = luminance8(a)
+  const lb = luminance8(b)
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
 }
 
-const quantize = (c: Rgb): Rgb => ({ r: to255(c.r) / 255, g: to255(c.g) / 255, b: to255(c.b) / 255 })
+/** Линейное значение для каждого из 256 уровней канала: контраст считают тысячи раз при подборе цветов. */
+const LINEAR_8 = Float64Array.from({ length: 256 }, (_, i) => toLinear(i / 255))
+const luminance8 = (c: Rgb) =>
+  0.2126 * LINEAR_8[to255(c.r)] + 0.7152 * LINEAR_8[to255(c.g)] + 0.0722 * LINEAR_8[to255(c.b)]
 
 /** Наложение полупрозрачного цвета на непрозрачный (как делает браузер, в гамма-пространстве sRGB). */
 export function composite(top: Rgb, alpha: number, bottom: Rgb): Rgb {
