@@ -12,15 +12,27 @@ encrypt-core.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
-objc2-foundation = { workspace = true, features = ["NSArray", "NSLocale", "NSString"] }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSGeometry", "NSLocale", "NSString"] }
 objc2-app-kit = { workspace = true, features = [
+    "NSAnimation",
+    "NSAnimationContext",
+    "NSAppearance",
     "NSApplication",
+    "NSBox",
+    "NSColor",
+    "NSControl",
     "NSEvent",
+    "NSFont",
+    "NSGraphics",
     "NSMenu",
     "NSMenuItem",
+    "NSPanel",
     "NSResponder",
-    "NSWindow",
     "NSText",
+    "NSTextField",
+    "NSView",
+    "NSWindow",
+    "objc2-core-foundation",
 ] }
 
 [lints]

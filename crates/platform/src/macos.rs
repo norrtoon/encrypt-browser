@@ -47,6 +47,18 @@ pub fn preferred_languages() -> Vec<String> {
         .collect()
 }
 
+/// Система в тёмном режиме (его же видят сайты в `prefers-color-scheme`). Вызывать в
+/// главном потоке.
+pub fn is_dark_mode() -> bool {
+    MainThreadMarker::new().is_some_and(|mtm| {
+        NSApplication::sharedApplication(mtm)
+            .effectiveAppearance()
+            .name()
+            .to_string()
+            .contains("Dark")
+    })
+}
+
 /// Ставит главное меню: «Encrypt» (скрыть, выйти), «Файл» (вкладки, закрыть окно),
 /// «Правка» (копировать, вставить …), «Вид» (полноэкранный режим) и «Окно» (свернуть,
 /// переключение вкладок).

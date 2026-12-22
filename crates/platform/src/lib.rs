@@ -8,6 +8,8 @@ use encrypt_core as _;
 
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(target_os = "macos")]
+pub mod macos_hint;
 
 /// Папка профиля Encrypt (SPEC §5): `~/Library/Application Support/Encrypt/`.
 ///
