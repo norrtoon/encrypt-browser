@@ -8,10 +8,11 @@
 
   let chrome: ReturnType<typeof BrowserChrome> | undefined = $state()
 
-  // Ядро просит фокус в адресной строке (новая вкладка, Cmd+T).
+  // Ядро просит фокус в адресной строке (Cmd+T, Cmd+L) или не приняло введённый адрес.
   $effect(() =>
     onEvent((event) => {
-      if (event.type === 'FocusAddressBar') chrome?.focusAddress()
+      if (event.type === 'FocusAddressBar') chrome?.focusAddress(event.select)
+      else if (event.type === 'AddressUnsupported') chrome?.rejectAddress()
     }),
   )
 </script>

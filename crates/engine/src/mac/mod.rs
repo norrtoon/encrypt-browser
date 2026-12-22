@@ -12,6 +12,8 @@ mod scheme;
 use cef::{args::Args, library_loader::LibraryLoader, *};
 use objc2::MainThreadMarker;
 
+pub use browser::set_search_engine;
+
 use crate::{Config, Error};
 
 pub fn run(config: Config) -> Result<(), Error> {
@@ -69,7 +71,8 @@ pub fn run(config: Config) -> Result<(), Error> {
         ..Default::default()
     };
 
-    let mut app = browser::new_app(&config);
+    let app_name = config.app_name.clone();
+    let mut app = browser::new_app(config);
     if initialize(
         Some(args.as_main_args()),
         Some(&settings),
@@ -81,11 +84,18 @@ pub fn run(config: Config) -> Result<(), Error> {
     }
 
     encrypt_platform::macos::install_main_menu(
-        &config.app_name,
+        &app_name,
         encrypt_platform::macos::MenuActions {
-            is_fullscreen: Box::new(browser::is_main_window_fullscreen),
-            toggle_fullscreen: Box::new(browser::toggle_main_window_fullscreen),
+            is_fullscreen: Box::new(browser::is_active_window_fullscreen),
+            toggle_fullscreen: Box::new(browser::toggle_active_window_fullscreen),
             new_tab: Box::new(browser::new_tab),
+            new_window: Box::new(browser::new_window),
+            reopen_closed: Box::new(browser::reopen_closed),
+            can_reopen_closed: Box::new(browser::can_reopen_closed),
+            focus_address_bar: Box::new(browser::focus_location),
+            search_engines: browser::search_engine_names(),
+            selected_search_engine: Box::new(browser::selected_search_engine),
+            select_search_engine: Box::new(browser::select_search_engine),
             close_tab: Box::new(browser::close_active_tab),
             select_neighbor_tab: Box::new(browser::select_neighbor_tab),
         },

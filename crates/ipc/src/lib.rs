@@ -35,6 +35,8 @@ pub enum Command {
     Reload,
     /// Остановить загрузку страницы.
     Stop,
+    /// Перейти по вводу адресной строки: `url` — адрес или поисковый запрос. На адрес,
+    /// который браузер не открывает, ядро отвечает [`Event::AddressUnsupported`].
     Navigate {
         url: String,
     },
@@ -43,6 +45,10 @@ pub enum Command {
         #[serde(default)]
         url: Option<String>,
     },
+    /// Новое окно с пустой вкладкой (Cmd+N).
+    NewWindow,
+    /// Открыть последнюю закрытую вкладку или окно (Cmd+Shift+T).
+    ReopenClosed,
     CloseTab {
         id: TabId,
     },
@@ -85,8 +91,11 @@ pub enum Event {
     },
     /// Изменилось состояние одной вкладки (адрес, заголовок, загрузка …).
     TabUpdated { tab: Tab },
-    /// Поставить фокус в адресную строку (новая вкладка, стартовая страница).
-    FocusAddressBar,
+    /// Поставить фокус в адресную строку (новая вкладка, Cmd+L). `select` — выделить
+    /// текст, даже если фокус уже там (Cmd+L).
+    FocusAddressBar { select: bool },
+    /// Введённый адрес не поддерживается: перехода не было, ввод нужно оставить в поле.
+    AddressUnsupported,
 }
 
 /// Ошибка разбора сообщения от UI.
@@ -166,6 +175,14 @@ mod tests {
             Some(Command::NewTab {
                 url: Some("https://a.b/".into())
             })
+        );
+        assert_eq!(
+            Command::decode(r#"{"type":"NewWindow"}"#).ok(),
+            Some(Command::NewWindow)
+        );
+        assert_eq!(
+            Command::decode(r#"{"type":"ReopenClosed"}"#).ok(),
+            Some(Command::ReopenClosed)
         );
         assert_eq!(
             Command::decode(r#"{"type":"CloseTab","id":3}"#).ok(),
@@ -270,8 +287,12 @@ mod tests {
                 .starts_with(r#"{"type":"TabUpdated","tab":{"id":2,"#)
         );
         assert_eq!(
-            Event::FocusAddressBar.encode(),
-            r#"{"type":"FocusAddressBar"}"#
+            Event::FocusAddressBar { select: true }.encode(),
+            r#"{"type":"FocusAddressBar","select":true}"#
+        );
+        assert_eq!(
+            Event::AddressUnsupported.encode(),
+            r#"{"type":"AddressUnsupported"}"#
         );
     }
 

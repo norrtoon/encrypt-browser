@@ -37,3 +37,12 @@ fn rejects_bad_template_from_storage() {
     let json = r#"{"selected":{"custom":{"name":"x","template":"http://evil.example/?q=%s"}}}"#;
     assert!(serde_json::from_str::<SearchSettings>(json).is_err());
 }
+
+#[test]
+fn new_tab_query_is_encoded() {
+    assert_eq!(SearchEngine::default().new_tab_query(), "engine=google");
+    assert_eq!(
+        custom().new_tab_query(),
+        "engine=custom&name=%D0%A1%D0%B2%D0%BE%D0%B9&template=https%3A%2F%2Fs.example%2F%3Fq%3D%25s"
+    );
+}

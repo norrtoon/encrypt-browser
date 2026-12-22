@@ -26,9 +26,14 @@
 
   let address: ReturnType<typeof AddressBar> | undefined = $state()
 
-  /** Фокус в адресную строку по просьбе ядра (новая вкладка). */
-  export function focusAddress() {
-    address?.focus()
+  /** Фокус в адресную строку по просьбе ядра (новая вкладка, Cmd+L). */
+  export function focusAddress(select = false) {
+    address?.focus(select)
+  }
+
+  /** Введённый адрес не поддерживается. */
+  export function rejectAddress() {
+    address?.reject()
   }
 </script>
 

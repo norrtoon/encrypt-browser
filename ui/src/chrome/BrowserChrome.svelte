@@ -48,8 +48,13 @@
   let nav: ReturnType<typeof NavBar> | undefined = $state()
 
   /** Фокус в адресную строку (горизонтальный режим). */
-  export function focusAddress() {
-    nav?.focusAddress()
+  export function focusAddress(select = false) {
+    nav?.focusAddress(select)
+  }
+
+  /** Введённый адрес не поддерживается. */
+  export function rejectAddress() {
+    nav?.rejectAddress()
   }
 
   // Вертикальный режим пока есть только в превью, где заданы все действия.

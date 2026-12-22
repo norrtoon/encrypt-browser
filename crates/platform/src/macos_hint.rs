@@ -30,7 +30,8 @@ const FONT_SIZE: f64 = 15.0;
 const PADDING: (f64, f64) = (20.0, 12.0);
 
 thread_local! {
-    static HINT: RefCell<Option<Retained<NSPanel>>> = const { RefCell::new(None) };
+    /// Подсказки по окнам: у каждого окна браузера своя.
+    static HINTS: RefCell<Vec<(u64, Retained<NSPanel>)>> = const { RefCell::new(Vec::new()) };
 }
 
 fn color(rgb: u32) -> Retained<NSColor> {
@@ -45,14 +46,14 @@ fn fade(panel: &NSPanel, alpha: f64) {
     NSAnimationContext::endGrouping();
 }
 
-/// Плавно показывает подсказку по центру сверху окна, `top` — отступ от его верхнего края.
+/// Плавно показывает подсказку окна `window` по центру сверху, `top` — отступ от его верхнего края.
 /// Прежняя подсказка убирается. Вызывать в главном потоке.
 ///
 /// # Safety
 ///
 /// `view` — указатель на живую `NSView` окна (`CefWindow::GetWindowHandle`) или null.
-pub unsafe fn show(view: *mut c_void, text: &str, top: f64) {
-    remove();
+pub unsafe fn show(window: u64, view: *mut c_void, text: &str, top: f64) {
+    remove(window);
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
@@ -96,7 +97,7 @@ pub unsafe fn show(view: *mut c_void, text: &str, top: f64) {
         NSBackingStoreType::Buffered,
         false,
     );
-    // SAFETY: окном владеет `HINT` (Retained), AppKit не должен освобождать его при close.
+    // SAFETY: окном владеет `HINTS` (Retained), AppKit не должен освобождать его при close.
     unsafe { panel.setReleasedWhenClosed(false) };
     panel.setOpaque(false);
     panel.setBackgroundColor(Some(&NSColor::clearColor()));
@@ -112,21 +113,25 @@ pub unsafe fn show(view: *mut c_void, text: &str, top: f64) {
     // SAFETY: панель только что создана и ни к какому окну не привязана.
     unsafe { parent.addChildWindow_ordered(&panel, NSWindowOrderingMode::Above) };
     fade(&panel, 1.0);
-    HINT.set(Some(panel));
+    HINTS.with_borrow_mut(|hints| hints.push((window, panel)));
 }
 
-/// Плавно гасит подсказку. Окно остаётся (прозрачное) до [`remove`].
-pub fn fade_out() {
-    HINT.with_borrow(|hint| {
-        if let Some(panel) = hint {
+/// Плавно гасит подсказку окна. Панель остаётся (прозрачная) до [`remove`].
+pub fn fade_out(window: u64) {
+    HINTS.with_borrow(|hints| {
+        if let Some((_, panel)) = hints.iter().find(|(id, _)| *id == window) {
             fade(panel, 0.0);
         }
     });
 }
 
-/// Убирает окно подсказки.
-pub fn remove() {
-    if let Some(panel) = HINT.take() {
+/// Убирает подсказку окна.
+pub fn remove(window: u64) {
+    let panel = HINTS.with_borrow_mut(|hints| {
+        let index = hints.iter().position(|(id, _)| *id == window)?;
+        Some(hints.remove(index).1)
+    });
+    if let Some(panel) = panel {
         if let Some(parent) = panel.parentWindow() {
             NSWindow::removeChildWindow(&parent, &panel);
         }

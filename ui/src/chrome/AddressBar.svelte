@@ -2,6 +2,7 @@
   /*
    * Адресная строка. В покое: замок, домен выделен, остальной адрес приглушён.
    * При фокусе — полный URL, выделенный целиком. Enter → onnavigate, Esc — отмена.
+   * Если адрес не поддерживается (`reject`), ввод остаётся в поле с пояснением справа.
    */
   import type { Snippet } from 'svelte'
   import Icon from './Icon.svelte'
@@ -27,15 +28,31 @@
   let input: HTMLInputElement
   let editing = $state(false)
   let draft = $state('')
+  /** Ввод отклонён: показываем его, а не адрес страницы, даже без фокуса. */
+  let rejected = $state(false)
+  const showDraft = $derived(editing || rejected)
   const parts = $derived(urlParts(url))
 
-  export function focus() {
+  export function focus(select = false) {
+    input.focus()
+    if (select) input.select()
+  }
+
+  /** Последний отправленный ввод не поддерживается: возвращаем его в поле. */
+  export function reject() {
+    rejected = true
     input.focus()
   }
 
+  // Страница сменилась: отклонённый ввод больше не к месту.
+  $effect(() => {
+    void url
+    rejected = false
+  })
+
   function startEditing() {
     if (editing) return
-    draft = url
+    if (!rejected) draft = url
     editing = true
     // Выделить весь адрес после того, как значение подставлено.
     queueMicrotask(() => input.select())
@@ -50,12 +67,14 @@
       e.preventDefault()
       const value = draft.trim()
       editing = false
+      rejected = false
       input.blur()
       if (value) onnavigate(value)
     } else if (e.key === 'Escape') {
       e.preventDefault()
       draft = url
       editing = false
+      rejected = false
       input.blur()
     }
   }
@@ -65,9 +84,9 @@
   })
 </script>
 
-<div class="address" class:editing class:compact>
+<div class="address" class:editing class:rejected class:compact>
   <span class="lead" aria-hidden="true">
-    {#if editing || !parts}
+    {#if showDraft || !parts}
       <Icon name="search" size={14} />
     {:else}
       <Icon name={parts.secure ? 'lock' : 'unlock'} size={14} />
@@ -78,24 +97,33 @@
     <input
       bind:this={input}
       type="text"
-      value={editing ? draft : url}
-      oninput={(e) => (draft = e.currentTarget.value)}
+      value={showDraft ? draft : url}
+      oninput={(e) => {
+        draft = e.currentTarget.value
+        rejected = false
+      }}
       onfocus={startEditing}
       onblur={stopEditing}
       {onkeydown}
       placeholder="Поиск или адрес сайта"
       aria-label="Адресная строка"
+      aria-invalid={rejected}
+      aria-describedby={rejected ? 'address-error' : undefined}
       spellcheck="false"
       autocomplete="off"
       autocapitalize="off"
     />
-    {#if !editing && parts}
+    {#if !showDraft && parts}
       <!-- Красивое отображение адреса поверх поля; клики проходят в input. -->
       <span class="pretty" aria-hidden="true">
         <span class="host">{parts.host}</span>{#if !compact}<span class="rest">{parts.rest}</span>{/if}
       </span>
     {/if}
   </div>
+
+  {#if rejected}
+    <span class="error" id="address-error" role="alert">Адрес не поддерживается</span>
+  {/if}
 
   {#if trailing}
     <span class="trailing">{@render trailing()}</span>
@@ -176,7 +204,7 @@
   }
 
   /* Пока не редактируем, настоящий текст поля скрыт, виден «красивый» адрес. */
-  .address:not(.editing) input:not(:placeholder-shown) {
+  .address:not(.editing, .rejected) input:not(:placeholder-shown) {
     color: transparent;
   }
 
@@ -205,6 +233,13 @@
     .rest {
       display: none;
     }
+  }
+
+  .error {
+    flex: none;
+    padding-right: var(--space-2);
+    color: var(--danger-text);
+    font-size: var(--text-sm);
   }
 
   .trailing {

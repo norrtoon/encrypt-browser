@@ -237,6 +237,19 @@ impl SearchEngine {
     pub fn search_url(&self, query: &str) -> String {
         fill(self.template(), &encode_component(query.trim()))
     }
+
+    /// Параметры адреса новой вкладки: моста к ядру у неё нет, поисковик она узнаёт из
+    /// них (`engineFromQuery` в ui/src/newtab/engines.ts).
+    pub fn new_tab_query(&self) -> String {
+        match self {
+            Self::Builtin(engine) => format!("engine={}", engine.id()),
+            Self::Custom(engine) => format!(
+                "engine=custom&name={}&template={}",
+                encode_component(&engine.name),
+                encode_component(&engine.template)
+            ),
+        }
+    }
 }
 
 /// Кодирует как `encodeURIComponent`: запрос не может выйти за пределы параметра.

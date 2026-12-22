@@ -32,8 +32,12 @@ export type Command =
   | { type: 'Forward' }
   | { type: 'Reload' }
   | { type: 'Stop' }
+  /** `url` — адрес или поисковый запрос из адресной строки. */
   | { type: 'Navigate'; url: string }
   | { type: 'NewTab'; url?: string }
+  /** Новое окно (Cmd+N) и последняя закрытая вкладка или окно (Cmd+Shift+T). */
+  | { type: 'NewWindow' }
+  | { type: 'ReopenClosed' }
   | { type: 'CloseTab'; id: number }
   /** `keepFocus` — не переводить фокус на страницу (выбор стрелками в полосе). */
   | { type: 'ActivateTab'; id: number; keepFocus?: boolean }
@@ -57,8 +61,11 @@ export type IpcEvent =
       active: number | null
     }
   | { type: 'TabUpdated'; tab: TabInfo }
-  /** Поставить фокус в адресную строку (новая вкладка). */
-  | { type: 'FocusAddressBar' }
+  /** Поставить фокус в адресную строку (новая вкладка, Cmd+L). `select` — выделить
+   *  текст, даже если фокус уже там. */
+  | { type: 'FocusAddressBar'; select: boolean }
+  /** Введённый адрес не поддерживается: перехода не было, ввод остаётся в поле. */
+  | { type: 'AddressUnsupported' }
 
 interface Bridge {
   send(json: string): void

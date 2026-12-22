@@ -418,6 +418,8 @@ dependencies = [
  "encrypt-core",
  "encrypt-ipc",
  "encrypt-platform",
+ "encrypt-search",
+ "encrypt-storage",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",

@@ -11,7 +11,6 @@ use encrypt_ipc as _;
 use encrypt_mcp as _;
 use encrypt_passwords as _;
 use encrypt_search as _;
-use encrypt_storage as _;
 
 fn main() -> std::process::ExitCode {
     let started_at = Instant::now();
@@ -28,17 +27,20 @@ fn main() -> std::process::ExitCode {
         .find_map(|arg| arg.strip_prefix("--ui-dev-url=").map(str::to_owned))
         .filter(|_| cfg!(debug_assertions));
 
+    // `--profile-dir=<папка>` — отдельный профиль (проверки, несколько копий рядом).
+    let profile_dir = std::env::args()
+        .find_map(|arg| {
+            arg.strip_prefix("--profile-dir=")
+                .map(std::path::PathBuf::from)
+        })
+        .or_else(encrypt_platform::profile_dir);
+
     let config = encrypt_engine::Config {
         app_name: "Encrypt".to_owned(),
         start_url,
         window_size: (1280, 800),
-        // `--profile-dir=<папка>` — отдельный профиль (проверки, несколько копий рядом).
-        cache_dir: std::env::args()
-            .find_map(|arg| {
-                arg.strip_prefix("--profile-dir=")
-                    .map(std::path::PathBuf::from)
-            })
-            .or_else(encrypt_platform::profile_dir),
+        settings: encrypt_storage::settings::Settings::open(profile_dir.as_deref()),
+        cache_dir: profile_dir,
         ui_dev_url,
         started_at,
     };

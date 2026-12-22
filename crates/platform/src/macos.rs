@@ -9,11 +9,12 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{
-    NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem, NSMenuItemValidation,
+    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSMenu,
+    NSMenuItem, NSMenuItemValidation,
 };
 use objc2_foundation::{NSLocale, NSString};
 
-/// Действия меню над главным окном и его вкладками. Окно и вкладки принадлежат движку
+/// Действия меню над активным окном и его вкладками. Окно и вкладки принадлежат движку
 /// (crate engine), поэтому меню только вызывает эти функции. Все вызываются в главном
 /// потоке.
 pub struct MenuActions {
@@ -23,6 +24,20 @@ pub struct MenuActions {
     pub toggle_fullscreen: Box<dyn Fn()>,
     /// Новая вкладка (Cmd+T).
     pub new_tab: Box<dyn Fn()>,
+    /// Новое окно (Cmd+N).
+    pub new_window: Box<dyn Fn()>,
+    /// Открыть последнюю закрытую вкладку или окно (Cmd+Shift+T).
+    pub reopen_closed: Box<dyn Fn()>,
+    /// Есть что открывать заново.
+    pub can_reopen_closed: Box<dyn Fn() -> bool>,
+    /// Фокус в адресную строку (Cmd+L).
+    pub focus_address_bar: Box<dyn Fn()>,
+    /// Названия поисковиков для подменю «Поисковик».
+    pub search_engines: Vec<String>,
+    /// Номер выбранного поисковика в `search_engines`.
+    pub selected_search_engine: Box<dyn Fn() -> Option<usize>>,
+    /// Выбрать поисковик по номеру.
+    pub select_search_engine: Box<dyn Fn(usize)>,
     /// Закрыть активную вкладку (Cmd+W).
     pub close_tab: Box<dyn Fn()>,
     /// Соседняя вкладка по кругу: 1 — следующая (Ctrl+Tab), −1 — предыдущая.
@@ -59,7 +74,7 @@ pub fn is_dark_mode() -> bool {
     })
 }
 
-/// Ставит главное меню: «Encrypt» (скрыть, выйти), «Файл» (вкладки, закрыть окно),
+/// Ставит главное меню: «Encrypt» (поисковик, скрыть, выйти), «Файл» (вкладки и окна),
 /// «Правка» (копировать, вставить …), «Вид» (полноэкранный режим) и «Окно» (свернуть,
 /// переключение вкладок).
 ///
@@ -73,7 +88,29 @@ pub fn install_main_menu(app_name: &str, actions: MenuActions) {
 
     let main_menu = NSMenu::new(mtm);
 
+    // Пункты вкладок, поисковика и «Вид» вызывают движок через свою цель (MenuTarget).
+    let search_engines = actions.search_engines.clone();
+    let target = MenuTarget::new(mtm, actions);
+    let targeted = |item: &NSMenuItem| {
+        // SAFETY: цель живёт до конца процесса (MENU_TARGET), меню держит её слабо.
+        unsafe { item.setTarget(Some(&target)) };
+    };
+
     let app_menu = submenu(mtm, &main_menu, app_name);
+    // Пока нет экрана настроек, поисковик выбирается здесь.
+    let engines = submenu(mtm, &app_menu, "Поисковик");
+    for (index, name) in search_engines.iter().enumerate() {
+        let item = add(
+            mtm,
+            &engines,
+            name,
+            Some(sel!(selectEncryptSearchEngine:)),
+            "",
+        );
+        item.setTag(index as isize);
+        targeted(&item);
+    }
+    app_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add(
         mtm,
         &app_menu,
@@ -108,13 +145,6 @@ pub fn install_main_menu(app_name: &str, actions: MenuActions) {
         "q",
     );
 
-    // Пункты вкладок и «Вид» вызывают движок через свою цель (MenuTarget).
-    let target = MenuTarget::new(mtm, actions);
-    let targeted = |item: &NSMenuItem| {
-        // SAFETY: цель живёт до конца процесса (MENU_TARGET), меню держит её слабо.
-        unsafe { item.setTarget(Some(&target)) };
-    };
-
     let file = submenu(mtm, &main_menu, "Файл");
     targeted(&add(
         mtm,
@@ -122,6 +152,30 @@ pub fn install_main_menu(app_name: &str, actions: MenuActions) {
         "Новая вкладка",
         Some(sel!(newEncryptTab:)),
         "t",
+    ));
+    targeted(&add(
+        mtm,
+        &file,
+        "Новое окно",
+        Some(sel!(newEncryptWindow:)),
+        "n",
+    ));
+    let reopen = add(
+        mtm,
+        &file,
+        "Открыть закрытую вкладку",
+        Some(sel!(reopenEncryptClosed:)),
+        "t",
+    );
+    reopen
+        .setKeyEquivalentModifierMask(NSEventModifierFlags::Command | NSEventModifierFlags::Shift);
+    targeted(&reopen);
+    targeted(&add(
+        mtm,
+        &file,
+        "Перейти к адресной строке",
+        Some(sel!(focusEncryptAddressBar:)),
+        "l",
     ));
     file.addItem(&NSMenuItem::separatorItem(mtm));
     targeted(&add(
@@ -218,6 +272,28 @@ define_class!(
             (self.ivars().new_tab)();
         }
 
+        #[unsafe(method(newEncryptWindow:))]
+        fn new_window(&self, _sender: Option<&AnyObject>) {
+            (self.ivars().new_window)();
+        }
+
+        #[unsafe(method(reopenEncryptClosed:))]
+        fn reopen_closed(&self, _sender: Option<&AnyObject>) {
+            (self.ivars().reopen_closed)();
+        }
+
+        #[unsafe(method(focusEncryptAddressBar:))]
+        fn focus_address_bar(&self, _sender: Option<&AnyObject>) {
+            (self.ivars().focus_address_bar)();
+        }
+
+        #[unsafe(method(selectEncryptSearchEngine:))]
+        fn select_search_engine(&self, sender: Option<&NSMenuItem>) {
+            if let Some(index) = sender.and_then(|item| usize::try_from(item.tag()).ok()) {
+                (self.ivars().select_search_engine)(index);
+            }
+        }
+
         #[unsafe(method(closeEncryptTab:))]
         fn close_tab(&self, _sender: Option<&AnyObject>) {
             (self.ivars().close_tab)();
@@ -246,6 +322,15 @@ define_class!(
                     ENTER_FULLSCREEN
                 };
                 item.setTitle(&NSString::from_str(title));
+            } else if item.action() == Some(sel!(selectEncryptSearchEngine:)) {
+                let selected = (self.ivars().selected_search_engine)();
+                item.setState(if selected.is_some_and(|index| index as isize == item.tag()) {
+                    NSControlStateValueOn
+                } else {
+                    NSControlStateValueOff
+                });
+            } else if item.action() == Some(sel!(reopenEncryptClosed:)) {
+                return (self.ivars().can_reopen_closed)().into();
             }
             true
         }
@@ -264,6 +349,7 @@ fn submenu(mtm: MainThreadMarker, parent: &NSMenu, title: &str) -> Retained<NSMe
     let title = NSString::from_str(title);
     let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &title);
     let item = NSMenuItem::new(mtm);
+    item.setTitle(&title);
     item.setSubmenu(Some(&menu));
     parent.addItem(&item);
     menu
