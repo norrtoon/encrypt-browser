@@ -30,7 +30,11 @@
   }
 
   const ready = $derived(run === 'idle' && text.trim() !== '')
-  const where = $derived(local ? 'Текст страницы не покидает этот Mac' : `Текст страницы уходит в ${source}`)
+  const where = $derived(
+    local
+      ? 'ИИ прочитает страницу, когда вы зададите вопрос. Её текст не покидает этот Mac'
+      : `Текст страницы уйдёт в ${source} только вместе с вашим вопросом`,
+  )
 
   function send() {
     if (!ready) return

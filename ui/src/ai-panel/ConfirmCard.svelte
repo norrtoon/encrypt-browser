@@ -40,6 +40,8 @@
           : 'Выполнить код на странице?',
   )
   const strict = $derived(!decisionsFor(request).includes('site'))
+  /** Покупка и код: необратимо, поэтому кнопка янтарная, а не цвета ИИ. */
+  const risky = $derived(request.kind === 'purchase' || request.kind === 'script')
   const pending = $derived(status === 'pending')
 
   let armed = $state(false)
@@ -125,6 +127,7 @@
       <button
         type="button"
         class="btn primary"
+        class:risky
         aria-disabled={!armed}
         onclick={() => allow('once')}
         onkeydown={(e) => key(e, 'once')}>Разрешить один раз</button

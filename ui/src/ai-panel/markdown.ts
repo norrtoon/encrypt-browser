@@ -122,11 +122,13 @@ export function parseInline(s: string, depth = 0, inLink = false): Inline[] {
   const out: Inline[] = []
   const spans = codeSpans(s)
 
-  // Где заканчивается каждый участок кода и какая «]» закрывает каждую «[».
+  // Где заканчивается каждый участок кода и чем закрыта каждая «[» и «(».
   const masked = new Uint8Array(s.length)
   for (const [from, to] of spans) masked.fill(1, from, to)
   const brackets = new Map<number, number>()
   const stack: number[] = []
+  const parens = new Map<number, number>()
+  const parenStack: number[] = []
   for (let i = 0; i < s.length; i++) {
     if (masked[i]) continue
     if (s[i] === '\\') {
@@ -135,6 +137,10 @@ export function parseInline(s: string, depth = 0, inLink = false): Inline[] {
     else if (s[i] === ']') {
       const open = stack.pop()
       if (open !== undefined) brackets.set(open, i)
+    } else if (s[i] === '(') parenStack.push(i)
+    else if (s[i] === ')') {
+      const open = parenStack.pop()
+      if (open !== undefined) parens.set(open, i)
     }
   }
 
@@ -222,10 +228,10 @@ export function parseInline(s: string, depth = 0, inLink = false): Inline[] {
     if (c === '[' || image) {
       const open = image ? i + 1 : i
       const close = brackets.get(open)
-      const dest = close !== undefined && s[close + 1] === '(' ? destination(s, close + 1) : null
-      if (close !== undefined && dest) {
+      const end = close === undefined ? undefined : parens.get(close + 1)
+      if (close !== undefined && end !== undefined) {
         const label = s.slice(open + 1, close)
-        const url = safeUrl(dest.url)
+        const url = safeUrl(destination(s.slice(close + 2, end)))
         if (image) {
           // Картинку не загружаем: вместо неё ссылка с её описанием.
           const alt: Inline[] = [{ type: 'text', text: label || 'Картинка' }]
@@ -236,7 +242,7 @@ export function parseInline(s: string, depth = 0, inLink = false): Inline[] {
           if (url && !inLink && children.length) out.push(linkNode(url, children))
           else for (const child of children) child.type === 'text' ? pushText(out, child.text) : out.push(child)
         }
-        i = dest.end
+        i = end + 1
         continue
       }
       pushText(out, image ? '![' : '[')
@@ -287,21 +293,10 @@ function trimUrl(raw: string): string {
   return raw.slice(0, end)
 }
 
-/** Адрес в скобках после «]»: (адрес "подсказка"). `open` указывает на «(». */
-function destination(s: string, open: number): { url: string; end: number } | null {
-  let level = 0
-  const limit = Math.min(s.length, open + MAX_URL + 200)
-  for (let i = open; i < limit; i++) {
-    const c = s[i]
-    if (c === '\\') i++
-    else if (c === '(') level++
-    else if (c === ')' && --level === 0) {
-      const inner = s.slice(open + 1, i).trim()
-      const url = inner.startsWith('<') ? inner.slice(1).split('>')[0] : inner.split(/\s+["'(]/)[0]
-      return { url, end: i + 1 }
-    }
-  }
-  return null
+/** Адрес из скобок после «]»: адрес "подсказка". */
+function destination(inner: string): string {
+  const s = inner.trim()
+  return s.startsWith('<') ? s.slice(1).split('>')[0] : s.split(/\s+["'(]/)[0]
 }
 
 /* ---- Блоки ---- */

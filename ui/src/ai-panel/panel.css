@@ -63,6 +63,19 @@
   background: var(--ai-active);
 }
 
+.ai-panel .btn.primary.risky {
+  background: var(--warning);
+  color: var(--on-warning);
+}
+
+.ai-panel .btn.primary.risky:hover {
+  background: var(--warning-hover);
+}
+
+.ai-panel .btn.primary.risky:active {
+  background: var(--warning-active);
+}
+
 .ai-panel .btn.quiet {
   border-color: transparent;
   color: var(--text-secondary);
