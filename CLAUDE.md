@@ -27,6 +27,7 @@ Encrypt — браузер для macOS на Rust + Chromium (CEF через cef
 - **Отладочный порт (CDP).** Запускай браузер с `--remote-debugging-port=0`: порт выберется сам, его номер лежит в файле `DevToolsActivePort` в папке профиля. Если нужен фиксированный порт: бек — 9222, дизайн — 9333, тесты — 9444.
 - **Перед подключением по CDP проверь владельца порта:** `lsof -nP -iTCP:<порт> -sTCP:LISTEN`. Процесс должен быть твоим. В чужие экземпляры браузера не подключайся, чужие вкладки не трогай.
 - **Запускай Encrypt напрямую:** `dist/Encrypt.app/Contents/MacOS/Encrypt`, а не через `open` или двойной клик. Иначе macOS может открыть окно в уже запущенном чужом экземпляре.
+- **Автоматические проверки запускай с `--use-mock-keychain`** и отдельным `--profile-dir`. Иначе после каждой пересборки macOS спрашивает доступ к Keychain, и до ответа не открывается ни один сайт. С основным профилем этот флаг не используй.
 - **Эксперименты и прототипы** делай в отдельном `git worktree` и в своей ветке, с отдельным bundle id (например, `app.encrypt.browser.spike`) и отдельным профилем, чтобы не задеть основной профиль `~/Library/Application Support/Encrypt/`.
 - **Коммить только свои файлы** (`git add <пути>`, не `git add -A`). Чужие незакоммиченные изменения не трогай и не откатывай. В общей папке не переключай ветки.
 
@@ -96,7 +97,7 @@ scripts/build-app.sh --debug && (cd ui && npm run dev) &
 dist/Encrypt.app/Contents/MacOS/Encrypt --ui-dev-url=http://localhost:5173/
 
 # Проверка IPC и изоляции сайта (docs/ipc.md), нужна сеть
-dist/Encrypt.app/Contents/MacOS/Encrypt --remote-debugging-port=9222 --profile-dir=/tmp/encrypt-smoke --url=https://example.com &
+dist/Encrypt.app/Contents/MacOS/Encrypt --remote-debugging-port=9222 --use-mock-keychain --profile-dir=/tmp/encrypt-smoke --url=https://example.com &
 node scripts/ipc-smoke.mjs 9222
 ```
 
