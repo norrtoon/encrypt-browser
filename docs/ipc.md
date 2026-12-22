@@ -12,7 +12,7 @@
 | Ядро → UI | `frame.execute_java_script("window.__encryptReceive(<json>)")` только в главном фрейме служебной вьюшки |
 | Типы | crate `ipc` (`Command`, `Event`), копия типов в `ui/src/chrome/ipc.ts` |
 
-Команды (навигационные — для активной вкладки): `Back`, `Forward`, `Reload`, `Navigate { url }`, `NewTab { url? }`, `CloseTab { id }`, `ActivateTab { id }`, `MoveTab { id, index }`. События: `NavigationState { url, title, canGoBack, canGoForward, loading }` активной вкладки, `TabsChanged { tabs, active }`, `TabUpdated { tab }`, `FocusAddressBar`, `FullscreenChanged { fullscreen, content }` ([fullscreen.md](fullscreen.md)). Формат — JSON, тег `type`, поля событий в camelCase. Вкладки — [tabs.md](tabs.md).
+Команды (навигационные — для активной вкладки): `Back`, `Forward`, `Reload`, `Stop`, `Navigate { url }`, `NewTab { url? }`, `CloseTab { id }`, `ActivateTab { id, keepFocus? }`, `MoveTab { id, index }`, `SetTabMuted { id, muted }`, `ShowTabMenu { id, x, y }`. События: `TabsChanged { tabs, active }`, `TabUpdated { tab }`, `FocusAddressBar`, `FullscreenChanged { fullscreen, content }` ([fullscreen.md](fullscreen.md)). Формат — JSON, тег `type`, поля событий в camelCase. Вкладки — [tabs.md](tabs.md).
 
 ## Почему так
 
@@ -92,4 +92,4 @@ dist/Encrypt.app/Contents/MacOS/Encrypt --ui-dev-url=http://localhost:5173/
 - `crates/engine/src/mac/renderer.rs` — мост в renderer
 - `crates/engine/src/mac/scheme.rs` — схема `encrypt://ui` и `encrypt://newtab`
 - `crates/engine/src/ui_url.rs` — что считается адресом интерфейса
-- `ui/src/chrome/ipc.ts`, `navigation.svelte.ts`, `tabs.svelte.ts`, `Toolbar.svelte`, `TabBar.svelte` — сторона интерфейса
+- `ui/src/chrome/ipc.ts`, `tabs.svelte.ts` — сторона интерфейса
