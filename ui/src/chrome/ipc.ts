@@ -16,7 +16,7 @@ export interface TabInfo {
   url: string
   title: string
   favicon: string | null
-  /** Цвет сайта `#rrggbb` из `<meta name="theme-color">`. */
+  /** Цвет сайта `#rrggbb`: `<meta name="theme-color">`, иначе цвет значка сайта. */
   siteColor: string | null
   loading: boolean
   canGoBack: boolean

@@ -45,7 +45,8 @@ pub struct Tab {
     pub title: String,
     /// Адрес иконки сайта, если известен.
     pub favicon: Option<String>,
-    /// Цвет сайта `#rrggbb` (`site_color`), если он его задал.
+    /// Цвет сайта `#rrggbb`: заданный сайтом (`site_color`), иначе цвет значка
+    /// (`icon_color`).
     pub site_color: Option<String>,
     pub loading: bool,
     pub can_go_back: bool,

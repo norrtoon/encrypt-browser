@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use cef::*;
 use encrypt_core::closed::{Bounds, Closed, ClosedStack, SavedTab};
+use encrypt_core::icon_color::{self, IconColors};
 use encrypt_core::tabs::{IdGen, Insert, Tab, TabId, Window as TabStrip, WindowId};
 use encrypt_core::{NEW_TAB_URL, is_new_tab_url};
 use encrypt_ipc::{COMMAND_MESSAGE, Command, Event, UI_START_URL};
@@ -83,6 +84,16 @@ struct TabView {
     browser: Option<Browser>,
     /// Переход из адресной строки, на который сайт ещё не ответил.
     navigating: bool,
+    theme: ThemeColor,
+}
+
+/// Задал ли сайт цвет сам (`theme-color`). Цвет значка нужен, только если не задал.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ThemeColor {
+    /// HTML страницы ещё не прочитан.
+    Unknown,
+    Missing,
+    Set,
 }
 
 /// Окно браузера: полоса интерфейса и вкладки.
@@ -154,6 +165,8 @@ struct State {
     ids: IdGen,
     /// Закрытые вкладки и окна для Cmd+Shift+T.
     closed: ClosedStack,
+    /// Цвета значков сайтов.
+    icon_colors: IconColors,
     /// Настройки профиля и выбранный поисковик из них.
     settings: Option<Settings>,
     search: SearchSettings,
@@ -367,19 +380,129 @@ fn update_tab(id: TabId, change: impl FnOnce(&mut Tab)) {
 /// Отмечает, что вкладка ждёт ответа на переход из адресной строки. Возвращает прежнее
 /// значение.
 fn set_navigating(id: TabId, navigating: bool) -> bool {
-    let mut state = state();
-    state
+    with_view(id, |view| {
+        std::mem::replace(&mut view.navigating, navigating)
+    })
+    .unwrap_or(false)
+}
+
+/// Меняет запись о вкладке в движке.
+fn with_view<T>(id: TabId, change: impl FnOnce(&mut TabView) -> T) -> Option<T> {
+    state()
         .window_of_mut(id)
         .and_then(|window| window.tabs.iter_mut().find(|tab| tab.id == id))
-        .is_some_and(|tab| std::mem::replace(&mut tab.navigating, navigating))
+        .map(change)
+}
+
+/// Наибольший размер значка для расчёта цвета, пикселей: больше не загружаем и не храним.
+const ICON_SIZE: u32 = 32;
+
+/// Окрашивает вкладку в цвет значка, если сайт не задал цвет сам. Значок загружает CEF
+/// (без cookies, из кеша, если он там есть), посчитанный цвет запоминается по адресу.
+fn tint_from_icon(id: TabId) {
+    let (icon, known, host) = {
+        let state = state();
+        let Some(window) = state.window_of(id) else {
+            return;
+        };
+        let missing = window
+            .tabs
+            .iter()
+            .any(|tab| tab.id == id && tab.theme == ThemeColor::Missing);
+        if !missing {
+            return;
+        }
+        let icon = window.strip.tab(id).and_then(|tab| tab.favicon.clone());
+        let known = icon.as_deref().map(|icon| state.icon_colors.get(icon));
+        let host = window.browser(id).and_then(|browser| browser.host());
+        (icon, known.flatten(), host)
+    };
+    let (icon, host) = match (icon, known, host) {
+        (None, _, _) => return update_tab(id, |tab| tab.site_color = None),
+        (Some(_), Some(color), _) => return update_tab(id, |tab| tab.site_color = color),
+        (Some(icon), None, Some(host)) => (icon, host),
+        (Some(_), None, None) => return,
+    };
+    host.download_image(
+        Some(&CefString::from(icon.as_str())),
+        1,
+        ICON_SIZE,
+        0,
+        Some(&mut IconCallback::new(id.0, icon.clone())),
+    );
+}
+
+wrap_download_image_callback! {
+    struct IconCallback {
+        tab: u64,
+        icon: String,
+    }
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(
+            &self,
+            _image_url: Option<&CefString>,
+            _http_status_code: i32,
+            image: Option<&mut Image>,
+        ) {
+            let started = Instant::now();
+            let rgba = image.and_then(|image| icon_pixels(image));
+            let color = rgba.as_deref().and_then(icon_color::from_rgba);
+            if debug_tabs() {
+                eprintln!(
+                    "[encrypt] tabs: tab {} icon color {color:?} from {} px in {:.2} ms",
+                    self.tab,
+                    rgba.as_ref().map_or(0, |rgba| rgba.len() / 4),
+                    started.elapsed().as_secs_f64() * 1000.0
+                );
+            }
+            // Не загрузился — не запоминаем: в следующий раз может получиться.
+            if rgba.is_some() {
+                state().icon_colors.insert(&self.icon, color.clone());
+            }
+            // Пока значок загружался, страница могла задать цвет или смениться.
+            let id = TabId(self.tab);
+            if with_view(id, |view| view.theme) != Some(ThemeColor::Missing) {
+                return;
+            }
+            update_tab(id, |tab| {
+                if tab.favicon.as_deref() == Some(self.icon.as_str()) {
+                    tab.site_color = color;
+                }
+            });
+        }
+    }
+}
+
+/// Пиксели значка: RGBA без умножения на прозрачность.
+fn icon_pixels(image: &Image) -> Option<Vec<u8>> {
+    let (mut width, mut height) = (0, 0);
+    let bitmap = image.as_bitmap(
+        1.0,
+        ColorType::RGBA_8888,
+        AlphaType::POSTMULTIPLIED,
+        Some(&mut width),
+        Some(&mut height),
+    )?;
+    let mut rgba = vec![0; bitmap.size()];
+    let read = bitmap.data(Some(&mut rgba), 0);
+    rgba.truncate(read);
+    (!rgba.is_empty()).then_some(rgba)
 }
 
 /// Записывает адрес вкладки.
 fn set_tab_url(id: TabId, url: String) {
+    let same_site = state()
+        .window_of(id)
+        .and_then(|window| window.strip.tab(id))
+        .is_some_and(|tab| origin_of(&tab.url) == origin_of(&url));
+    if !same_site {
+        with_view(id, |view| view.theme = ThemeColor::Unknown);
+    }
     update_tab(id, |tab| {
         // Иконка и цвет относятся к прежнему сайту. Внутри сайта оставляем их до новых:
         // иначе панель мигала бы при каждом переходе.
-        if origin_of(&tab.url) != origin_of(&url) {
+        if !same_site {
             tab.favicon = None;
             tab.site_color = None;
         }
@@ -456,6 +579,7 @@ fn add_tab(window_id: WindowId, tab: Tab, at: Insert, activate: bool) {
             view: view.clone(),
             browser: None,
             navigating: false,
+            theme: ThemeColor::Unknown,
         });
         window.strip.insert(tab, at, activate);
     }
@@ -2194,6 +2318,7 @@ wrap_display_handler! {
                 .map(|url| url.to_string())
                 .filter(|url| is_web_url(url) || url.starts_with("data:image/"));
             update_tab(id, |tab| tab.favicon = icon);
+            tint_from_icon(id);
         }
 
         fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: i32) {
@@ -2440,12 +2565,24 @@ wrap_string_visitor! {
                     started.elapsed().as_secs_f64() * 1000.0
                 );
             }
-            update_tab(TabId(self.tab), |tab| {
-                // Пока читали HTML, вкладка могла уйти на другой сайт.
-                if origin_of(&tab.url) == origin_of(&self.url) {
-                    tab.site_color = color;
-                }
-            });
+            // Пока читали HTML, вкладка могла уйти на другой сайт.
+            let id = TabId(self.tab);
+            let same_site = state()
+                .window_of(id)
+                .and_then(|window| window.strip.tab(id))
+                .is_some_and(|tab| origin_of(&tab.url) == origin_of(&self.url));
+            if !same_site {
+                return;
+            }
+            let theme = if color.is_some() { ThemeColor::Set } else { ThemeColor::Missing };
+            with_view(id, |view| view.theme = theme);
+            if color.is_some() {
+                update_tab(id, |tab| tab.site_color = color);
+            } else {
+                // Прежний цвет остаётся, пока не станет известен цвет значка: панель не
+                // мигает при переходах внутри сайта.
+                tint_from_icon(id);
+            }
         }
     }
 }
