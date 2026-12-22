@@ -643,6 +643,28 @@ fn open_from_page(tab: u64, url: &str, background: bool) {
     }
 }
 
+/// Выводит вперёд последнее окно браузера и открывает в нём адрес, пришедший от другой
+/// программы. Адрес недоверенный: годится только тот, что могла бы открыть ссылка на сайте.
+fn open_from_outside(url: &str) {
+    let tab = is_web_url(url).then(|| tab_to_open(Some(url)));
+    if tab.is_none() && !url.is_empty() {
+        eprintln!("[encrypt] relaunch: unsupported address ignored");
+    }
+    let window = state().recent_window().map(|window| window.id);
+    match (window, tab) {
+        (Some(window), tab) => {
+            if let Some(tab) = tab {
+                add_tab(window, tab, Insert::End, true);
+            }
+            raise_window(window);
+        }
+        // Остались только всплывающие окна сайтов.
+        (None, tab) => {
+            open_window(vec![tab.unwrap_or_else(|| tab_to_open(None))], 0, None);
+        }
+    }
+}
+
 /// Показывает активную вкладку окна и прячет остальные. `focus` — перевести на неё фокус (на
 /// новой вкладке — в адресную строку).
 fn show_active_tab(window_id: WindowId, focus: bool) {
@@ -1728,6 +1750,20 @@ wrap_browser_process_handler! {
             open_window(vec![tab_to_open(url)], 0, None);
         }
 
+        // Повторный запуск с тем же профилем: CEF передаёт его аргументы сюда, а вторую
+        // копию завершает. Без ответа 1 он открыл бы обычное окно Chrome.
+        fn on_already_running_app_relaunch(
+            &self,
+            command_line: Option<&mut CommandLine>,
+            _current_directory: Option<&CefString>,
+        ) -> i32 {
+            let url = command_line
+                .map(|line| CefString::from(&line.switch_value(Some(&CefString::from("url")))))
+                .map(|url| url.to_string());
+            open_from_outside(url.as_deref().unwrap_or_default());
+            1
+        }
+
         fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
             // Renderer должен знать origin dev-сервера, чтобы дать ему мост (только debug).
             if let (Some(command_line), Some(origin)) = (command_line, &self.dev_origin) {
@@ -1820,6 +1856,9 @@ fn raise_window(window: WindowId) {
         .window(window)
         .and_then(|window| window.window.clone());
     if let Some(window) = window {
+        if window.is_minimized() != 0 {
+            window.restore();
+        }
         window.activate();
     }
 }

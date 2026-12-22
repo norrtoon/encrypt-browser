@@ -16,6 +16,10 @@ pub use browser::set_search_engine;
 
 use crate::{Config, Error};
 
+/// Код `cef_get_exit_code`, когда запуск передан уже работающей копии.
+const PROCESS_NOTIFIED: i32 =
+    sys::cef_resultcode_t::CEF_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED as i32;
+
 pub fn run(config: Config) -> Result<(), Error> {
     let mtm = MainThreadMarker::new().expect("engine::run must be called on the main thread");
 
@@ -80,6 +84,11 @@ pub fn run(config: Config) -> Result<(), Error> {
         std::ptr::null_mut(),
     ) != 1
     {
+        // Encrypt с этим профилем уже работает: CEF передал ему аргументы запуска
+        // (`on_already_running_app_relaunch`), эта копия больше не нужна.
+        if get_exit_code() == PROCESS_NOTIFIED {
+            return Ok(());
+        }
         return Err(Error::Initialize);
     }
 
