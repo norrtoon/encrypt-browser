@@ -475,6 +475,10 @@ name = "encrypt-search"
 version = "0.1.0"
 dependencies = [
  "encrypt-core",
+ "memchr",
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]

@@ -9,6 +9,15 @@ publish = false
 
 [dependencies]
 encrypt-core.workspace = true
+# Поиск подстроки, подготовленный один раз на слово запроса: подсказки
+# просматривают всю историю на каждое нажатие. Без своих зависимостей.
+memchr = "2.8"
+serde.workspace = true
+# Разбор адресов по WHATWG, как в Chromium и в `new URL()` новой вкладки: IDN, IPv6, порты.
+url = "2.5"
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

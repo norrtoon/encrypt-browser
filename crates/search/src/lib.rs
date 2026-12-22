@@ -1,6 +1,13 @@
-//! Поисковики и подсказки адресной строки.
+//! Поисковики, разбор ввода адресной строки и подсказки.
 //!
-//! Заглушка: модуль появится на следующих этапах (см. PLAN.md).
+//! Чистая логика: без CEF, сети и базы. Кандидатов для подсказок (историю,
+//! закладки, вкладки) передаёт вызывающий код. Набранный текст никуда не
+//! отправляется: подсказок от поисковика здесь нет намеренно.
 
-// Связи между crates заданы заранее по SPEC §4; уберутся, когда появится реальный код.
-use encrypt_core as _;
+mod engines;
+mod input;
+mod suggest;
+
+pub use engines::{BuiltinEngine, CustomEngine, SearchEngine, TemplateError};
+pub use input::{Input, destination, parse_input};
+pub use suggest::{Candidate, Source, Suggestion, suggest};
