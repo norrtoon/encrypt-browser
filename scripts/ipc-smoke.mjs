@@ -4,7 +4,7 @@
 // Без зависимостей: Node ≥ 22 (встроенный WebSocket).
 //
 // Запуск (стартовая страница должна быть example.com):
-//   dist/Encrypt.app/Contents/MacOS/Encrypt --remote-debugging-port=9444 \
+//   dist/Encrypt.app/Contents/MacOS/Encrypt --remote-debugging-port=9444 --use-mock-keychain \
 //       --profile-dir=/tmp/encrypt-smoke --url=https://example.com &
 //   node scripts/ipc-smoke.mjs 9444
 //

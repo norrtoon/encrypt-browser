@@ -3,7 +3,7 @@
 // DevTools Protocol. Без зависимостей: Node ≥ 22 (встроенный WebSocket).
 //
 // Запуск:
-//   dist/Encrypt.app/Contents/MacOS/Encrypt --remote-debugging-port=9222 \
+//   dist/Encrypt.app/Contents/MacOS/Encrypt --remote-debugging-port=9222 --use-mock-keychain \
 //       --profile-dir=/tmp/encrypt-smoke --url=https://example.com &
 //   # щёлкнуть по окну Encrypt: Fullscreen API работает только в активном окне
 //   node scripts/fullscreen-smoke.mjs 9222
