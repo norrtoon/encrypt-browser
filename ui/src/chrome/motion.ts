@@ -55,7 +55,8 @@ export function playFlip(container: Element, before: Snapshot) {
  */
 export async function ghostOut(el: HTMLElement, container: HTMLElement): Promise<void> {
   const duration = durationMs(container, '--duration-fast')
-  if (!duration) return
+  // Закрытое другими окно не рисуется, и анимация в нём не закончилась бы.
+  if (!duration || document.hidden) return
   const box = el.getBoundingClientRect()
   const host = container.getBoundingClientRect()
   const ghost = el.cloneNode(true) as HTMLElement

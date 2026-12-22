@@ -210,7 +210,7 @@ site2.close()
 
 // --- Вкладки -----------------------------------------------------------------
 const uiTabs = () =>
-  ui.evaluate(`[...document.querySelectorAll('.tab')].map((t) => ({
+  ui.evaluate(`[...document.querySelectorAll('.tab:not([aria-hidden])')].map((t) => ({
     label: t.querySelector('.title')?.textContent ?? t.ariaLabel, pinned: t.classList.contains('pinned'),
     active: t.getAttribute('aria-selected') === 'true', name: t.ariaLabel }))`)
 const newTabPages = async () => (await targets()).filter((t) => t.url.startsWith('encrypt://newtab'))
@@ -289,7 +289,7 @@ const many = await ui.evaluate(`(async () => {
   const times = []
   const id = (t) => Number(t.dataset.sortId)
   for (let i = 0; i < 20; i++) {
-    const tabs = [...document.querySelectorAll('.tab')]
+    const tabs = [...document.querySelectorAll('.tab:not([aria-hidden])')]
     const prev = window.__encryptReceive
     times.push(await new Promise((resolve) => {
       const t0 = performance.now()
@@ -307,7 +307,7 @@ const many = await ui.evaluate(`(async () => {
   return times.sort((a, b) => a - b)
 })()`)
 check(many?.[10] < 16, '20 вкладок: медиана отклика < 16 мс', many && `медиана ${many[10].toFixed(1)}, худший ${many[19].toFixed(1)} мс`)
-await ui.evaluate(`[...document.querySelectorAll('.tab')].map((t) => Number(t.dataset.sortId))
+await ui.evaluate(`[...document.querySelectorAll('.tab:not([aria-hidden])')].map((t) => Number(t.dataset.sortId))
   .filter((id) => id !== ${firstId} && id !== ${newId})
   .forEach((id) => window.encryptIpc.send(JSON.stringify({ type: 'CloseTab', id })))`)
 check(!!(await waitFor(async () => (await uiTabs())?.length === 2)), 'лишние вкладки закрыты')
