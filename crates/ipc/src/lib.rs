@@ -28,11 +28,13 @@ pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
 /// Команда от интерфейса ядру. Навигационные команды относятся к активной вкладке.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", deny_unknown_fields)]
+#[serde(tag = "type", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum Command {
     Back,
     Forward,
     Reload,
+    /// Остановить загрузку страницы.
+    Stop,
     Navigate {
         url: String,
     },
@@ -44,13 +46,27 @@ pub enum Command {
     CloseTab {
         id: TabId,
     },
+    /// `keep_focus` — оставить фокус в интерфейсе (выбор вкладки стрелками).
     ActivateTab {
         id: TabId,
+        #[serde(default)]
+        keep_focus: bool,
     },
     /// Переместить вкладку на позицию `index` (закреплённые остаются впереди).
     MoveTab {
         id: TabId,
         index: usize,
+    },
+    /// Выключить или включить звук вкладки.
+    SetTabMuted {
+        id: TabId,
+        muted: bool,
+    },
+    /// Показать меню вкладки в точке служебной вьюшки. Пункты выполняет ядро.
+    ShowTabMenu {
+        id: TabId,
+        x: i32,
+        y: i32,
     },
 }
 
@@ -58,17 +74,8 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase")]
 pub enum Event {
-    /// Состояние навигации страницы сайта.
-    NavigationState {
-        url: String,
-        title: String,
-        can_go_back: bool,
-        can_go_forward: bool,
-        loading: bool,
-    },
     /// Окно вошло в полноэкранный режим или вышло из него (после завершения перехода).
-    /// `content` — полноэкранный режим запросила страница (видео, Fullscreen API);
-    /// тогда подсказку о выходе показывает Chromium, а не интерфейс.
+    /// `content` — полноэкранный режим запросила страница (видео, Fullscreen API).
     FullscreenChanged { fullscreen: bool, content: bool },
     /// Полный список вкладок окна по порядку и активная вкладка. Приходит при открытии,
     /// закрытии, перемещении, переключении и при загрузке интерфейса.
@@ -137,6 +144,10 @@ mod tests {
             Some(Command::Reload)
         );
         assert_eq!(
+            Command::decode(r#"{"type":"Stop"}"#).ok(),
+            Some(Command::Stop)
+        );
+        assert_eq!(
             Command::decode(r#"{"type":"Navigate","url":"https://example.com"}"#).ok(),
             Some(Command::Navigate {
                 url: "https://example.com".into()
@@ -162,7 +173,32 @@ mod tests {
         );
         assert_eq!(
             Command::decode(r#"{"type":"ActivateTab","id":4}"#).ok(),
-            Some(Command::ActivateTab { id: TabId(4) })
+            Some(Command::ActivateTab {
+                id: TabId(4),
+                keep_focus: false
+            })
+        );
+        assert_eq!(
+            Command::decode(r#"{"type":"ActivateTab","id":4,"keepFocus":true}"#).ok(),
+            Some(Command::ActivateTab {
+                id: TabId(4),
+                keep_focus: true
+            })
+        );
+        assert_eq!(
+            Command::decode(r#"{"type":"SetTabMuted","id":4,"muted":true}"#).ok(),
+            Some(Command::SetTabMuted {
+                id: TabId(4),
+                muted: true
+            })
+        );
+        assert_eq!(
+            Command::decode(r#"{"type":"ShowTabMenu","id":4,"x":10,"y":20}"#).ok(),
+            Some(Command::ShowTabMenu {
+                id: TabId(4),
+                x: 10,
+                y: 20
+            })
         );
         assert_eq!(
             Command::decode(r#"{"type":"MoveTab","id":4,"index":0}"#).ok(),
@@ -181,6 +217,8 @@ mod tests {
             r#"{"type":"CloseTab","id":"3"}"#,
             r#"{"type":"MoveTab","id":1}"#,
             r#"{"type":"NewTab","url":1}"#,
+            r#"{"type":"SetTabMuted","id":1}"#,
+            r#"{"type":"ShowTabMenu","id":1,"x":1.5,"y":0}"#,
             "",
             "null",
             r#"{"type":"Exit"}"#,
@@ -203,21 +241,6 @@ mod tests {
     }
 
     #[test]
-    fn encodes_navigation_state_in_camel_case() {
-        let event = Event::NavigationState {
-            url: "https://example.com/".into(),
-            title: "Example \"Domain\"".into(),
-            can_go_back: true,
-            can_go_forward: false,
-            loading: false,
-        };
-        assert_eq!(
-            event.encode(),
-            r#"{"type":"NavigationState","url":"https://example.com/","title":"Example \"Domain\"","canGoBack":true,"canGoForward":false,"loading":false}"#
-        );
-    }
-
-    #[test]
     fn encodes_fullscreen_changed() {
         let event = Event::FullscreenChanged {
             fullscreen: true,
@@ -232,14 +255,14 @@ mod tests {
     #[test]
     fn encodes_tab_events() {
         let mut tab = Tab::new(TabId(2), "https://a.b/");
-        tab.title = "A".into();
+        tab.title = "A \"Б\"".into();
         let event = Event::TabsChanged {
             tabs: vec![tab.clone()],
             active: Some(TabId(2)),
         };
         assert_eq!(
             event.encode(),
-            r#"{"type":"TabsChanged","tabs":[{"id":2,"url":"https://a.b/","title":"A","favicon":null,"loading":false,"canGoBack":false,"canGoForward":false,"pinned":false,"audible":false,"muted":false}],"active":2}"#
+            r#"{"type":"TabsChanged","tabs":[{"id":2,"url":"https://a.b/","title":"A \"Б\"","favicon":null,"siteColor":null,"loading":false,"canGoBack":false,"canGoForward":false,"pinned":false,"audible":false,"muted":false}],"active":2}"#
         );
         assert!(
             Event::TabUpdated { tab }

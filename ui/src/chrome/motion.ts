@@ -51,9 +51,9 @@ export function playFlip(container: Element, before: Snapshot) {
 /**
  * «Призрак» закрываемого элемента: копия на его месте, которая гаснет и чуть
  * уменьшается, пока соседи съезжают на освободившееся место.
- * Контейнер должен быть position: relative.
+ * Контейнер должен быть position: relative. Промис — когда копии уже нет.
  */
-export function ghostOut(el: HTMLElement, container: HTMLElement) {
+export async function ghostOut(el: HTMLElement, container: HTMLElement): Promise<void> {
   const duration = durationMs(container, '--duration-fast')
   if (!duration) return
   const box = el.getBoundingClientRect()
@@ -74,13 +74,12 @@ export function ghostOut(el: HTMLElement, container: HTMLElement) {
     pointerEvents: 'none',
   })
   container.append(ghost)
-  ghost
-    .animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.92)' }], {
-      duration,
-      easing: easing(container),
-      fill: 'forwards',
-    })
-    .finished.finally(() => ghost.remove())
+  const animation = ghost.animate(
+    [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.92)' }],
+    { duration, easing: easing(container), fill: 'forwards' },
+  )
+  await animation.finished.catch(() => {})
+  ghost.remove()
 }
 
 /** Изменить список и плавно перевести соседей на новые места (FLIP). */

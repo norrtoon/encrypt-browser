@@ -13,6 +13,7 @@
     onselect,
     onclose,
     ontogglemute,
+    onmenu,
     onkeydown,
   }: {
     tab: TabData
@@ -26,12 +27,13 @@
     onselect?: (id: string) => void
     onclose?: (id: string, e: MouseEvent | KeyboardEvent) => void
     ontogglemute?: (id: string) => void
+    onmenu?: (id: string, x: number, y: number) => void
     onkeydown?: (e: KeyboardEvent, id: string) => void
   } = $props()
 
   const title = $derived(displayTitle(tab.title, tab.url))
   const status = $derived(
-    [tab.loading && 'загружается', tab.aiControlled && 'управляет ИИ', tab.audible && (tab.muted ? 'звук выключен' : 'играет звук')]
+    [tab.loading && 'загружается', tab.aiControlled && 'управляет ИИ', tab.muted ? 'звук выключен' : tab.audible && 'играет звук']
       .filter(Boolean)
       .join(', '),
   )
@@ -52,9 +54,14 @@
   title={variant === 'pinned' ? title : undefined}
   onclick={() => onselect?.(tab.id)}
   onauxclick={(e) => e.button === 1 && onclose?.(tab.id, e)}
+  oncontextmenu={(e) => {
+    if (!onmenu) return
+    e.preventDefault()
+    onmenu(tab.id, e.clientX, e.clientY)
+  }}
   onkeydown={(e) => onkeydown?.(e, tab.id)}
 >
-  <Favicon url={tab.url} color={tab.siteColor} loading={tab.loading} />
+  <Favicon url={tab.url} icon={tab.favicon} color={tab.siteColor} loading={tab.loading} />
 
   {#if variant !== 'pinned'}
     <span class="title">{title}</span>
@@ -64,7 +71,7 @@
     <span class="ai-mark" aria-hidden="true"><Icon name="sparkle" size={12} /></span>
   {/if}
 
-  {#if tab.audible && variant !== 'pinned'}
+  {#if (tab.audible || tab.muted) && variant !== 'pinned'}
     <button
       type="button"
       class="mini audio"
@@ -250,11 +257,6 @@
   .pinned {
     justify-content: center;
     padding: 0;
-  }
-
-  .strip.pinned {
-    flex: none;
-    width: 36px;
   }
 
   .pinned .ai-mark {

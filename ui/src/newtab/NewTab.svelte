@@ -5,7 +5,7 @@
    * своя картинка обоев — IndexedDB этой страницы. В покое ничего не работает.
    */
   import { onDestroy } from 'svelte'
-  import Icon from '../chrome/mockup/Icon.svelte'
+  import Icon from '../chrome/Icon.svelte'
   import { getTheme, onThemeChange, type ThemeState } from '../theme/theme'
   import { engineById } from './engines'
   import SearchBox from './SearchBox.svelte'

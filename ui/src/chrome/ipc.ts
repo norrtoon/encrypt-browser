@@ -16,6 +16,8 @@ export interface TabInfo {
   url: string
   title: string
   favicon: string | null
+  /** Цвет сайта `#rrggbb` из `<meta name="theme-color">`. */
+  siteColor: string | null
   loading: boolean
   canGoBack: boolean
   canGoForward: boolean
@@ -29,21 +31,18 @@ export type Command =
   | { type: 'Back' }
   | { type: 'Forward' }
   | { type: 'Reload' }
+  | { type: 'Stop' }
   | { type: 'Navigate'; url: string }
   | { type: 'NewTab'; url?: string }
   | { type: 'CloseTab'; id: number }
-  | { type: 'ActivateTab'; id: number }
+  /** `keepFocus` — не переводить фокус на страницу (выбор стрелками в полосе). */
+  | { type: 'ActivateTab'; id: number; keepFocus?: boolean }
   | { type: 'MoveTab'; id: number; index: number }
+  | { type: 'SetTabMuted'; id: number; muted: boolean }
+  /** Меню вкладки в точке интерфейса (пункты показывает и выполняет ядро). */
+  | { type: 'ShowTabMenu'; id: number; x: number; y: number }
 
 export type IpcEvent =
-  | {
-      type: 'NavigationState'
-      url: string
-      title: string
-      canGoBack: boolean
-      canGoForward: boolean
-      loading: boolean
-    }
   | {
       /** Окно вошло в полноэкранный режим или вышло из него. `content` — режим
        *  запросила страница (видео, Fullscreen API). */

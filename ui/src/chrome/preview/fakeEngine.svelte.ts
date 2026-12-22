@@ -3,7 +3,7 @@
  * (навигация, история, загрузка, события TabUpdated). Таймеры живут только
  * во время имитации загрузки — в покое ничего не запущено.
  */
-import { blankTab, TabsModel } from '../tabs.svelte'
+import { blankTab, TabsModel } from './model.svelte'
 import type { ChromeActions, TabData, TabGroup } from '../types'
 import { inputToUrl } from '../url'
 import { SEARCH_URL, site, siteFor, SITES } from './sites'

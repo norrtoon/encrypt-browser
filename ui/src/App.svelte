@@ -1,13 +1,31 @@
 <script lang="ts">
-  // Служебная вьюшка интерфейса над страницей сайта (SPEC §3): полоса вкладок и панель
-  // навигации. Высота вьюшки (76) задана в ядре: UI_BAR_HEIGHT в
+  // Служебная вьюшка интерфейса над страницей сайта (SPEC §3): полоса вкладок (40) и панель
+  // навигации (40) с линией снизу (1). Высота вьюшки (81) задана в ядре: UI_BAR_HEIGHT в
   // crates/engine/src/mac/browser.rs.
-  import TabBar from './chrome/TabBar.svelte'
-  import Toolbar from './chrome/Toolbar.svelte'
+  import BrowserChrome from './chrome/BrowserChrome.svelte'
+  import { onEvent } from './chrome/ipc'
+  import { actions, browser } from './chrome/tabs.svelte'
+
+  let chrome: ReturnType<typeof BrowserChrome> | undefined = $state()
+
+  // Ядро просит фокус в адресной строке (новая вкладка, Cmd+T).
+  $effect(() =>
+    onEvent((event) => {
+      if (event.type === 'FocusAddressBar') chrome?.focusAddress()
+    }),
+  )
 </script>
 
-<TabBar />
-<Toolbar />
+<BrowserChrome
+  bind:this={chrome}
+  tabs={browser.tabs}
+  groups={[]}
+  activeId={browser.activeId}
+  layout="horizontal"
+  sidebarCollapsed={false}
+  fullscreen={browser.fullscreen}
+  {actions}
+/>
 
 <style>
   /* Вьюшка ровно по высоте полосы: прокрутка не нужна. */

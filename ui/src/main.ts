@@ -16,7 +16,7 @@ if (import.meta.env.DEV && route === '#theme') {
     mount(ThemePreview, { target }),
   )
 } else if (import.meta.env.DEV && route === '#tabs') {
-  void import('./chrome/mockup/preview/TabsPreview.svelte').then(({ default: TabsPreview }) =>
+  void import('./chrome/preview/TabsPreview.svelte').then(({ default: TabsPreview }) =>
     mount(TabsPreview, { target }),
   )
 } else if (import.meta.env.DEV && route === '#ai') {

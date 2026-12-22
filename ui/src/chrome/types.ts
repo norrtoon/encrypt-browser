@@ -1,8 +1,7 @@
 /**
- * Модель вкладок для интерфейса браузера. Сейчас её заполняет фиктивный движок
- * превью; на этапе 1 те же данные будут приходить событиями ядра по IPC
- * (TabUpdated, LoadProgress …), а действия компонентов станут командами
- * (OpenTab, CloseTab, ActivateTab, MoveTab …).
+ * Данные и действия интерфейса вкладок. В приложении данные приходят событиями ядра, а
+ * действия становятся командами IPC (tabs.svelte.ts); в превью их заменяет фиктивный
+ * движок (preview/).
  */
 
 export type TabLayout = 'horizontal' | 'vertical'
@@ -12,6 +11,8 @@ export interface TabData {
   title: string
   /** Пустая строка — новая вкладка без адреса. */
   url: string
+  /** Адрес иконки сайта; null — запасной значок. */
+  favicon: string | null
   /**
    * Цвет сайта (meta theme-color или вычисленный ядром), для окраски панели и
    * запасной иконки. Это данные страницы, а не цвет темы; null — сайт цвета не дал.
@@ -37,24 +38,30 @@ export interface TabGroup {
   collapsed: boolean
 }
 
-/** Действия интерфейса вкладок. На этапе 1 каждое станет командой ядра по IPC. */
+/**
+ * Действия интерфейса вкладок. Необязательные — то, чего в браузере ещё нет: без
+ * обработчика компонент не показывает и кнопку.
+ */
 export interface ChromeActions {
-  onselect: (id: string) => void
+  /** `keepFocus` — выбор стрелками: фокус остаётся в полосе вкладок. */
+  onselect: (id: string, options?: { keepFocus?: boolean }) => void
   onclose: (id: string) => void
   onadd: () => void
   onreorder: (ids: string[]) => void
   onmove: (id: string, delta: -1 | 1) => void
   ontogglemute: (id: string) => void
-  ontogglegroup: (id: string) => void
-  ontogglesidebar: () => void
+  /** Контекстное меню вкладки в точке окна. */
+  ontabmenu?: (id: string, x: number, y: number) => void
+  ontogglegroup?: (id: string) => void
+  ontogglesidebar?: () => void
   onback: () => void
   onforward: () => void
   onreload: () => void
   onstop: () => void
   onnavigate: (input: string) => void
-  onbookmark: () => void
-  onblocker: () => void
-  onai: () => void
-  onmenu: () => void
-  onstopai: () => void
+  onbookmark?: () => void
+  onblocker?: () => void
+  onai?: () => void
+  onmenu?: () => void
+  onstopai?: () => void
 }

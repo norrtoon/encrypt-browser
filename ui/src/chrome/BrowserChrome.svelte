@@ -3,7 +3,8 @@
    * Верхняя часть окна браузера в двух режимах:
    *  - horizontal: полоса вкладок + панель навигации;
    *  - vertical: боковая панель.
-   * Страница сайта — в слоте page (в приложении там будет вьюшка CEF).
+   * Страница сайта — в слоте page (только превью: в приложении страница — отдельная
+   * вьюшка CEF под полосой интерфейса).
    * Компонент не владеет состоянием: данные приходят пропсами, действия уходят колбэками.
    */
   import type { Snippet } from 'svelte'
@@ -21,6 +22,7 @@
     layout,
     sidebarCollapsed,
     aiPanelOpen = false,
+    fullscreen = false,
     actions,
     page,
   }: {
@@ -30,8 +32,10 @@
     layout: TabLayout
     sidebarCollapsed: boolean
     aiPanelOpen?: boolean
+    /** Окно во весь экран: место под «светофор» не нужно. */
+    fullscreen?: boolean
     actions: ChromeActions
-    page: Snippet
+    page?: Snippet
   } = $props()
 
   const active = $derived(tabs.find((t) => t.id === activeId) ?? null)
@@ -40,6 +44,16 @@
   const NARROW = 720
   let width = $state(Infinity)
   const collapsed = $derived(sidebarCollapsed || width < NARROW)
+
+  let nav: ReturnType<typeof NavBar> | undefined = $state()
+
+  /** Фокус в адресную строку (горизонтальный режим). */
+  export function focusAddress() {
+    nav?.focusAddress()
+  }
+
+  // Вертикальный режим пока есть только в превью, где заданы все действия.
+  const none = () => {}
 </script>
 
 <div class="chrome {layout}" bind:clientWidth={width}>
@@ -51,16 +65,19 @@
           {tabs}
           {activeId}
           {aiPanelOpen}
+          trafficLights={!fullscreen}
           onselect={actions.onselect}
           onclose={actions.onclose}
           onadd={actions.onadd}
           onreorder={actions.onreorder}
           onmove={actions.onmove}
           ontogglemute={actions.ontogglemute}
+          ontabmenu={actions.ontabmenu}
           onai={actions.onai}
           onmenu={actions.onmenu}
         />
         <NavBar
+          bind:this={nav}
           tab={active}
           onback={actions.onback}
           onforward={actions.onforward}
@@ -87,33 +104,35 @@
         onreorder={actions.onreorder}
         onmove={actions.onmove}
         ontogglemute={actions.ontogglemute}
-        ontogglegroup={actions.ontogglegroup}
-        ontogglecollapse={actions.ontogglesidebar}
+        ontogglegroup={actions.ontogglegroup ?? none}
+        ontogglecollapse={actions.ontogglesidebar ?? none}
         onback={actions.onback}
         onforward={actions.onforward}
         onreload={actions.onreload}
         onstop={actions.onstop}
         onnavigate={actions.onnavigate}
-        onbookmark={actions.onbookmark}
-        onblocker={actions.onblocker}
-        onai={actions.onai}
-        onsettings={actions.onmenu}
+        onbookmark={actions.onbookmark ?? none}
+        onblocker={actions.onblocker ?? none}
+        onai={actions.onai ?? none}
+        onsettings={actions.onmenu ?? none}
       />
     </div>
   {/if}
 
-  <main class="page" class:ai={active?.aiControlled}>
-    <div class="page-scroll">{@render page()}</div>
-    {#if active?.aiControlled}
-      <!-- Рамка управления вкладкой: страницей сейчас управляет ИИ-агент. -->
-      <div class="ai-frame" aria-hidden="true"></div>
-      <div class="ai-banner" role="status">
-        <Icon name="sparkle" size={12} />
-        <span>ИИ управляет вкладкой</span>
-        <button type="button" onclick={actions.onstopai}>Остановить</button>
-      </div>
-    {/if}
-  </main>
+  {#if page}
+    <main class="page" class:ai={active?.aiControlled}>
+      <div class="page-scroll">{@render page()}</div>
+      {#if active?.aiControlled}
+        <!-- Рамка управления вкладкой: страницей сейчас управляет ИИ-агент. -->
+        <div class="ai-frame" aria-hidden="true"></div>
+        <div class="ai-banner" role="status">
+          <Icon name="sparkle" size={12} />
+          <span>ИИ управляет вкладкой</span>
+          <button type="button" onclick={actions.onstopai}>Остановить</button>
+        </div>
+      {/if}
+    </main>
+  {/if}
 </div>
 
 <style>

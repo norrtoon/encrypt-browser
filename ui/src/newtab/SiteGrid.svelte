@@ -1,6 +1,6 @@
 <script lang="ts">
   /* Сетка частых сайтов: до 8 плиток, добавить / изменить / удалить. */
-  import Icon from '../chrome/mockup/Icon.svelte'
+  import Icon from '../chrome/Icon.svelte'
   import { dismiss } from './dismiss'
   import SiteDialog from './SiteDialog.svelte'
   import { DEFAULT_SITES, gridColumns, hostOf, inkOn, letterOf, MAX_SITES, newSiteId, tileColor, type Site } from './sites'

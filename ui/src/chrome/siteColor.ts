@@ -2,7 +2,7 @@
  * Цвета, производные от цвета сайта (данные страницы, не тема): чем писать
  * поверх плашки цвета сайта — светлым или тёмным, что контрастнее.
  */
-import { contrast, isHex, parseHex } from '../../theme/color'
+import { contrast, isHex, parseHex } from '../theme/color'
 
 const LIGHT = '#ffffff'
 const DARK = '#121214'

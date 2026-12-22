@@ -3,7 +3,7 @@
    * Крупное поле поиска. Фокус при открытии, Enter — поиск выбранным поисковиком
    * или переход, если введён адрес. Слева — переключатель поисковика.
    */
-  import Icon from '../chrome/mockup/Icon.svelte'
+  import Icon from '../chrome/Icon.svelte'
   import { dismiss } from './dismiss'
   import EngineBadge from './EngineBadge.svelte'
   import { destination, ENGINES, type EngineId, type SearchEngine } from './engines'

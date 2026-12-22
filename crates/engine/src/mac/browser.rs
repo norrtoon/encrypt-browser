@@ -5,7 +5,7 @@
 //! У вьюшек разные `Client`: [`UiClient`] принимает команды интерфейса, [`SiteClient`]
 //! (по одному на вкладку) сообщает о навигации сайта и не принимает process messages.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -13,15 +13,14 @@ use cef::*;
 use encrypt_core::tabs::{IdGen, Insert, Tab, TabId, Window as TabStrip, WindowId};
 use encrypt_core::{NEW_TAB_URL, is_new_tab_url};
 use encrypt_ipc::{COMMAND_MESSAGE, Command, Event, UI_START_URL};
+use encrypt_platform::{macos, macos_hint};
 
 use super::scheme;
 use crate::Config;
 use crate::ui_url::{DEV_ORIGIN_SWITCH, is_ui_url, origin_of};
 
 /// Стиль окна: Chrome style (по умолчанию в CEF). Вкладки в нём — Alloy, потому что
-/// Chrome-style вьюшка в окне может быть только одна (docs/tabs.md). Chrome-style окно
-/// оставлено, чтобы при решении по расширениям (0.4) можно было добавить в него одну
-/// Chrome-style вьюшку.
+/// Chrome-style вьюшка в окне может быть только одна (docs/tabs.md).
 const WINDOW_RUNTIME_STYLE: RuntimeStyle = RuntimeStyle::DEFAULT;
 
 /// Стиль вьюшек вкладок и всплывающих окон сайтов.
@@ -30,9 +29,18 @@ const TAB_RUNTIME_STYLE: RuntimeStyle = RuntimeStyle::ALLOY;
 /// Стиль служебной вьюшки интерфейса.
 const UI_RUNTIME_STYLE: RuntimeStyle = RuntimeStyle::ALLOY;
 
-/// Высота полосы интерфейса в точках: полоса вкладок (32) и панель навигации (44).
-/// Должна совпадать с высотами в ui/src/chrome/TabBar.svelte и Toolbar.svelte.
-const UI_BAR_HEIGHT: i32 = 76;
+/// Высота полосы вкладок в точках. По ней же выравниваются кнопки окна («светофор»).
+/// Должна совпадать с `.strip` в ui/src/chrome/TabStrip.svelte.
+const TAB_STRIP_HEIGHT: i32 = 40;
+
+/// Высота полосы интерфейса: полоса вкладок, панель навигации (40, `.nav` в
+/// ui/src/chrome/NavBar.svelte) и линия под ней (1).
+const UI_BAR_HEIGHT: i32 = TAB_STRIP_HEIGHT + 40 + 1;
+
+/// Подсказка о выходе из полноэкранного режима: сколько видна и сколько ждать, пока она
+/// погаснет (длительность `FADE` в platform/src/macos_hint.rs с запасом).
+const HINT_MS: i64 = 2500;
+const HINT_FADE_MS: i64 = 300;
 
 /// Фон служебной вьюшки до загрузки интерфейса (ARGB): как `--bg` тёмной темы в
 /// ui/src/theme/theme.css, чтобы при старте не мигало белым.
@@ -96,6 +104,8 @@ struct State {
     /// Окно перешло в полноэкранный режим из-за страницы: при выходе страницы окно
     /// возвращается в обычный режим.
     window_fullscreen_for_content: bool,
+    /// Области полосы вкладок, за которые перетаскивается окно.
+    drag_regions: Vec<DraggableRegion>,
     /// Замер новой вкладки (`ENCRYPT_DEBUG_TABS`): вкладка и момент команды.
     new_tab_timer: Option<(TabId, Instant)>,
 }
@@ -114,6 +124,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     window_size: (1280, 800),
     content_fullscreen: false,
     window_fullscreen_for_content: false,
+    drag_regions: Vec::new(),
     new_tab_timer: None,
 });
 
@@ -221,34 +232,21 @@ fn tab_for_ui(tab: &Tab) -> Tab {
     }
 }
 
-/// Отправляет интерфейсу состояние навигации активной вкладки.
-fn push_navigation_state() {
-    let active = state().strip.active().cloned();
-    let tab = active.unwrap_or_else(|| Tab::new(TabId(0), ""));
-    send_to_ui(&Event::NavigationState {
-        url: shown_url(&tab.url),
-        title: tab.title,
-        can_go_back: tab.can_go_back,
-        can_go_forward: tab.can_go_forward,
-        loading: tab.loading,
-    });
-}
-
 /// Обновляет вкладку в модели и сообщает интерфейсу.
 fn update_tab(id: TabId, change: impl FnOnce(&mut Tab)) {
-    let (tab, active) = {
+    let tab = {
         let mut state = state();
-        let active = state.strip.active_tab() == Some(id);
         let Some(tab) = state.strip.tab_mut(id) else {
             return;
         };
+        let before = tab.clone();
         change(tab);
-        (tab_for_ui(tab), active)
+        if *tab == before {
+            return;
+        }
+        tab_for_ui(tab)
     };
     send_to_ui(&Event::TabUpdated { tab });
-    if active {
-        push_navigation_state();
-    }
 }
 
 /// Открывает вкладку. `url` — `None` для страницы новой вкладки.
@@ -308,7 +306,7 @@ pub fn open_tab(url: Option<&str>, opener: Option<TabId>, at: Insert, activate: 
     }
     push_tabs();
     if state().strip.active_tab() == Some(id) {
-        show_active_tab();
+        show_active_tab(true);
     }
     if debug_tabs() {
         eprintln!(
@@ -319,8 +317,9 @@ pub fn open_tab(url: Option<&str>, opener: Option<TabId>, at: Insert, activate: 
     }
 }
 
-/// Показывает активную вкладку, прячет остальные и ставит фокус.
-fn show_active_tab() {
+/// Показывает активную вкладку и прячет остальные. `focus` — перевести на неё фокус (на
+/// новой вкладке — в адресную строку).
+fn show_active_tab(focus: bool) {
     let (active, views, new_tab, title) = {
         let state = state();
         let active = state.strip.active().cloned();
@@ -346,7 +345,9 @@ fn show_active_tab() {
     if let (Some(window), Some(title)) = (state().window.clone(), title) {
         window.set_title(Some(&CefString::from(title.as_str())));
     }
-    push_navigation_state();
+    if !focus {
+        return;
+    }
     if new_tab {
         focus_address_bar();
     } else if let Some(view) = shown {
@@ -382,14 +383,21 @@ fn focus_address_bar_now() {
     send_to_ui(&Event::FocusAddressBar);
 }
 
-/// Делает вкладку активной.
-fn activate_tab(id: TabId) {
+/// Делает вкладку активной. `focus` — перевести на неё фокус.
+fn activate_tab(id: TabId, focus: bool) {
     let (changed, previous) = {
         let mut state = state();
         let previous = state.strip.active_tab();
         (state.strip.activate(id), previous)
     };
-    if !changed || previous == Some(id) {
+    if !changed {
+        return;
+    }
+    if previous == Some(id) {
+        // Клик по активной вкладке увёл фокус в полосу: возвращаем его.
+        if focus {
+            show_active_tab(true);
+        }
         return;
     }
     // Полноэкранная страница не переживает переключение вкладок (как в Chrome).
@@ -407,7 +415,7 @@ fn activate_tab(id: TabId) {
         }
     }
     push_tabs();
-    show_active_tab();
+    show_active_tab(focus);
 }
 
 /// Закрывает вкладку (с onbeforeunload). Последняя вкладка закрывает окно, как в Chrome.
@@ -457,13 +465,107 @@ fn remove_tab(id: TabId) {
     }
     push_tabs();
     if was_active {
-        show_active_tab();
+        show_active_tab(true);
     }
 }
 
 fn move_tab(id: TabId, index: usize) {
     if state().strip.move_tab(id, index).is_some() {
         push_tabs();
+    }
+}
+
+fn set_tab_pinned(id: TabId, pinned: bool) {
+    if state().strip.set_pinned(id, pinned).is_some() {
+        push_tabs();
+    }
+}
+
+fn set_tab_muted(id: TabId, muted: bool) {
+    let host = {
+        let state = state();
+        let tab = state.tabs.iter().find(|tab| tab.id == id);
+        tab.and_then(|tab| tab.browser.clone())
+    }
+    .and_then(|browser| browser.host());
+    if let Some(host) = host {
+        host.set_audio_muted(i32::from(muted));
+        update_tab(id, |tab| tab.muted = muted);
+    }
+}
+
+/// Пункты меню вкладки. Номера — от `MENU_ID_USER_FIRST` (include/internal/cef_types.h).
+const MENU_PIN: i32 = 26500;
+const MENU_MUTE: i32 = 26501;
+const MENU_CLOSE: i32 = 26502;
+
+/// Показывает меню вкладки в точке (`x`, `y`) служебной вьюшки. Меню системное: вьюшка
+/// интерфейса ниже меню, и нарисованное в ней обрезалось бы.
+fn show_tab_menu(id: TabId, x: i32, y: i32) {
+    let (tab, window) = {
+        let state = state();
+        (state.strip.tab(id).cloned(), state.window.clone())
+    };
+    let (Some(tab), Some(window)) = (tab, window) else {
+        return;
+    };
+    let Some(mut menu) = menu_model_create(Some(&mut TabMenuDelegate::new(id.0))) else {
+        return;
+    };
+    let add = |command: i32, label: &str| {
+        menu.add_item(command, Some(&CefString::from(label)));
+    };
+    add(
+        MENU_PIN,
+        if tab.pinned {
+            "Открепить вкладку"
+        } else {
+            "Закрепить вкладку"
+        },
+    );
+    add(
+        MENU_MUTE,
+        if tab.muted {
+            "Включить звук"
+        } else {
+            "Выключить звук"
+        },
+    );
+    menu.add_separator();
+    add(MENU_CLOSE, "Закрыть вкладку");
+    // Служебная вьюшка стоит в левом верхнем углу окна.
+    let origin = window.client_area_bounds_in_screen();
+    let point = Point {
+        x: origin.x + x,
+        y: origin.y + y,
+    };
+    window.show_menu(Some(&mut menu), Some(&point), MenuAnchorPosition::TOPLEFT);
+}
+
+wrap_menu_model_delegate! {
+    struct TabMenuDelegate {
+        tab: u64,
+    }
+
+    impl MenuModelDelegate {
+        fn execute_command(
+            &self,
+            _menu_model: Option<&mut MenuModel>,
+            command_id: i32,
+            _event_flags: EventFlags,
+        ) {
+            let id = TabId(self.tab);
+            // Состояние — на момент выбора: пока меню открыто, вкладка могла измениться.
+            let Some(tab) = state().strip.tab(id).cloned() else {
+                return;
+            };
+            match command_id {
+                MENU_PIN => set_tab_pinned(id, !tab.pinned),
+                MENU_MUTE => set_tab_muted(id, !tab.muted),
+                MENU_CLOSE => close_tab(id),
+                _ => {}
+            }
+        }
     }
 }
 
@@ -484,7 +586,7 @@ pub fn close_active_tab() {
 pub fn select_neighbor_tab(step: isize) {
     let id = state().strip.neighbor_of_active(step);
     if let Some(id) = id {
-        activate_tab(id);
+        activate_tab(id, true);
     }
 }
 
@@ -499,7 +601,7 @@ fn select_tab_number(number: usize) {
         }
     };
     if let Some(id) = id {
-        activate_tab(id);
+        activate_tab(id, true);
     }
 }
 
@@ -542,6 +644,11 @@ fn handle_command(command: Command) {
                 browser.reload();
             }
         }
+        Command::Stop => {
+            if let Some(browser) = active_browser() {
+                browser.stop_load();
+            }
+        }
         Command::Navigate { url } => {
             let Some(url) = encrypt_core::normalize_user_url(&url) else {
                 eprintln!("[encrypt] ipc: rejected address {url:?}");
@@ -567,8 +674,10 @@ fn handle_command(command: Command) {
             },
         },
         Command::CloseTab { id } => close_tab(id),
-        Command::ActivateTab { id } => activate_tab(id),
+        Command::ActivateTab { id, keep_focus } => activate_tab(id, !keep_focus),
         Command::MoveTab { id, index } => move_tab(id, index),
+        Command::SetTabMuted { id, muted } => set_tab_muted(id, muted),
+        Command::ShowTabMenu { id, x, y } => show_tab_menu(id, x, y),
     }
 }
 
@@ -608,10 +717,91 @@ fn is_window_only_fullscreen() -> bool {
     !is_active_content_fullscreen() && is_main_window_fullscreen()
 }
 
+/// Сообщает интерфейсу режим окна.
+fn push_fullscreen_state() {
+    send_to_ui(&Event::FullscreenChanged {
+        fullscreen: is_main_window_fullscreen(),
+        content: is_active_content_fullscreen(),
+    });
+}
+
+/// Ставит окну области перетаскивания. Пока страница во весь экран, полосы вкладок нет и
+/// таскать окно не за что: иначе они накрыли бы верх страницы.
+fn apply_drag_regions() {
+    let (window, regions) = {
+        let state = state();
+        let regions = if state.content_fullscreen {
+            Vec::new()
+        } else {
+            state.drag_regions.clone()
+        };
+        (state.window.clone(), regions)
+    };
+    if let Some(window) = window {
+        window.set_draggable_regions(Some(&regions));
+    }
+}
+
+thread_local! {
+    /// Номер показанной подсказки: устаревшие задачи новую подсказку не трогают.
+    static HINT: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Показывает подсказку, как выйти из полноэкранного режима (docs/fullscreen.md).
+/// `content` — во весь экран страница, а не окно.
+fn show_fullscreen_hint(content: bool) {
+    let Some(window) = main_window() else {
+        return;
+    };
+    // В режиме окна сверху полоса интерфейса: подсказка под ней.
+    let (text, top) = if content {
+        ("Нажмите Esc, чтобы выйти", 40)
+    } else {
+        (
+            "Удерживайте Esc, чтобы выйти из полноэкранного режима",
+            UI_BAR_HEIGHT + 24,
+        )
+    };
+    // SAFETY: окно живо, `window_handle` на macOS — его NSView.
+    unsafe { macos_hint::show(window.window_handle().cast(), text, f64::from(top)) };
+    let hint = HINT.get().wrapping_add(1);
+    HINT.set(hint);
+    let mut task = HintTask::new(hint, false);
+    post_delayed_task(ThreadId::UI, Some(&mut task), HINT_MS);
+}
+
+/// Убирает подсказку сразу: режим уже закончился.
+fn hide_fullscreen_hint() {
+    HINT.set(HINT.get().wrapping_add(1));
+    macos_hint::remove();
+}
+
+wrap_task! {
+    struct HintTask {
+        hint: u64,
+        faded: bool,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            if HINT.get() != self.hint {
+                return;
+            }
+            if self.faded {
+                macos_hint::remove();
+            } else {
+                macos_hint::fade_out();
+                let mut task = HintTask::new(self.hint, true);
+                post_delayed_task(ThreadId::UI, Some(&mut task), HINT_FADE_MS);
+            }
+        }
+    }
+}
+
 thread_local! {
     /// Номер текущего удержания Esc (растёт с каждым новым нажатием) и зажата ли
     /// клавиша сейчас. Только UI-поток CEF.
-    static ESC_HOLD: std::cell::Cell<(u64, bool)> = const { std::cell::Cell::new((0, false)) };
+    static ESC_HOLD: Cell<(u64, bool)> = const { Cell::new((0, false)) };
 }
 
 wrap_task! {
@@ -861,11 +1051,16 @@ wrap_window_delegate! {
             window: Option<&mut Window>,
             is_completed: i32,
         ) {
-            // Сообщаем интерфейсу о главном окне, когда переход закончился.
             let Some(window) = window else {
                 return;
             };
-            if is_completed == 0 || self.ui_view.borrow().is_none() {
+            if self.ui_view.borrow().is_none() {
+                return;
+            }
+            // Любой переход убирает прежнюю подсказку; интерфейсу и новой подсказке нужен
+            // законченный переход.
+            hide_fullscreen_hint();
+            if is_completed == 0 {
                 return;
             }
             // Окно вышло из полноэкранного режима (зелёная кнопка, Cmd+Ctrl+F), а
@@ -876,10 +1071,10 @@ wrap_window_delegate! {
                     host.exit_fullscreen(1);
                 }
             }
-            send_to_ui(&Event::FullscreenChanged {
-                fullscreen: window.is_fullscreen() != 0,
-                content: is_active_content_fullscreen(),
-            });
+            push_fullscreen_state();
+            if window.is_fullscreen() != 0 {
+                show_fullscreen_hint(is_active_content_fullscreen());
+            }
         }
 
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
@@ -918,6 +1113,25 @@ wrap_window_delegate! {
 
         fn window_runtime_style(&self) -> RuntimeStyle {
             WINDOW_RUNTIME_STYLE
+        }
+
+        // Главное окно без заголовка: кнопки окна стоят в полосе вкладок, окно таскают за
+        // её пустые места (`apply_drag_regions`). У всплывающих окон обычный заголовок.
+        fn is_frameless(&self, _window: Option<&mut Window>) -> i32 {
+            i32::from(self.ui_view.borrow().is_some())
+        }
+
+        // Кнопки окна встают посередине этой высоты.
+        fn titlebar_height(
+            &self,
+            _window: Option<&mut Window>,
+            titlebar_height: Option<&mut f32>,
+        ) -> i32 {
+            let Some(height) = titlebar_height.filter(|_| self.ui_view.borrow().is_some()) else {
+                return 0;
+            };
+            *height = TAB_STRIP_HEIGHT as f32;
+            1
         }
 
         // Значения по умолчанию в cef-rs — нули (`Default::default()`), а в C++ CEF —
@@ -1026,6 +1240,14 @@ wrap_client! {
             Some(KeyHandler::new())
         }
 
+        fn drag_handler(&self) -> Option<DragHandler> {
+            Some(UiDragHandler::new())
+        }
+
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+            Some(UiContextMenuHandler::new())
+        }
+
         fn on_process_message_received(
             &self,
             browser: Option<&mut Browser>,
@@ -1069,6 +1291,46 @@ wrap_client! {
     }
 }
 
+wrap_drag_handler! {
+    struct UiDragHandler;
+
+    impl DragHandler {
+        // Интерфейс размечает области в CSS (`-webkit-app-region` в TabStrip.svelte).
+        // Служебная вьюшка стоит в углу окна, поэтому координаты совпадают с оконными.
+        fn on_draggable_regions_changed(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            regions: Option<&[DraggableRegion]>,
+        ) {
+            state().drag_regions = regions.unwrap_or_default().to_vec();
+            apply_drag_regions();
+        }
+    }
+}
+
+wrap_context_menu_handler! {
+    struct UiContextMenuHandler;
+
+    impl ContextMenuHandler {
+        // Меню страницы («Назад», «Печать», «Просмотр кода») у интерфейса не нужно; в
+        // адресной строке остаётся меню правки.
+        fn on_before_context_menu(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>,
+            model: Option<&mut MenuModel>,
+        ) {
+            if let Some(model) = model
+                && !params.is_some_and(|params| params.is_editable() != 0)
+            {
+                model.clear();
+            }
+        }
+    }
+}
+
 wrap_life_span_handler! {
     struct UiLifeSpanHandler;
 
@@ -1102,7 +1364,7 @@ wrap_load_handler! {
                 return;
             }
             push_tabs();
-            push_navigation_state();
+            push_fullscreen_state();
             let new_tab = state().strip.active().is_some_and(|tab| is_new_tab_url(&tab.url));
             if new_tab {
                 focus_address_bar();
@@ -1230,8 +1492,12 @@ wrap_display_handler! {
             }
             let url = url.map(CefString::to_string).unwrap_or_default();
             update_tab(id, |tab| {
-                // Иконка относится к прежней странице.
-                tab.favicon = None;
+                // Иконка и цвет относятся к прежнему сайту. Внутри сайта оставляем их до
+                // новых: иначе панель мигала бы при каждом переходе.
+                if origin_of(&tab.url) != origin_of(&url) {
+                    tab.favicon = None;
+                    tab.site_color = None;
+                }
                 tab.url = url;
             });
         }
@@ -1293,6 +1559,8 @@ wrap_display_handler! {
             if let Some(view) = browser_view_get_for_browser(ui.clone().as_mut()) {
                 view.set_visible(i32::from(!fullscreen));
             }
+            apply_drag_regions();
+            hide_fullscreen_hint();
             // Вкладка Alloy сама окно во весь экран не разворачивает (Chrome style
             // разворачивал): делаем это сами и возвращаем окно обратно при выходе, если
             // до страницы оно было обычным.
@@ -1300,8 +1568,11 @@ wrap_display_handler! {
                 return;
             };
             if fullscreen && window.is_fullscreen() == 0 {
+                // Подсказка появится, когда окно закончит переход.
                 state().window_fullscreen_for_content = true;
                 window.set_fullscreen(1);
+            } else if fullscreen {
+                show_fullscreen_hint(true);
             } else if restore && window.is_fullscreen() != 0 {
                 window.set_fullscreen(0);
             }
@@ -1439,8 +1710,14 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             http_status_code: i32,
         ) {
-            if !frame.is_some_and(|frame| frame.is_main() != 0) {
+            let Some(frame) = frame.filter(|frame| frame.is_main() != 0) else {
                 return;
+            };
+            // Цвет сайта — из HTML загруженной страницы: своего события в CEF нет, а
+            // скрипты и сообщения со страницы запрещены (правило 5).
+            let url = CefString::from(&frame.url()).to_string();
+            if self.tab != 0 && is_web_url(&url) {
+                frame.source(Some(&mut SiteColorVisitor::new(self.tab, url)));
             }
             let (first, timer) = {
                 let mut state = state();
@@ -1461,6 +1738,35 @@ wrap_load_handler! {
                     at.elapsed().as_secs_f64() * 1000.0
                 );
             }
+        }
+    }
+}
+
+wrap_string_visitor! {
+    struct SiteColorVisitor {
+        tab: u64,
+        url: String,
+    }
+
+    impl CefStringVisitor {
+        fn visit(&self, string: Option<&CefString>) {
+            let started = Instant::now();
+            let html = string.map(CefString::to_string).unwrap_or_default();
+            let color = encrypt_core::site_color::from_html(&html, macos::is_dark_mode());
+            if debug_tabs() {
+                eprintln!(
+                    "[encrypt] tabs: tab {} site color {color:?} from {} KB in {:.1} ms",
+                    self.tab,
+                    html.len() / 1024,
+                    started.elapsed().as_secs_f64() * 1000.0
+                );
+            }
+            update_tab(TabId(self.tab), |tab| {
+                // Пока читали HTML, вкладка могла уйти на другой сайт.
+                if origin_of(&tab.url) == origin_of(&self.url) {
+                    tab.site_color = color;
+                }
+            });
         }
     }
 }

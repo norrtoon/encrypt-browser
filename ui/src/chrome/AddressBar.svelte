@@ -29,6 +29,10 @@
   let draft = $state('')
   const parts = $derived(urlParts(url))
 
+  export function focus() {
+    input.focus()
+  }
+
   function startEditing() {
     if (editing) return
     draft = url

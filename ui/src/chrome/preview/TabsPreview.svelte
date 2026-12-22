@@ -4,13 +4,13 @@
    * Параметры в адресе (для скриншотов): #tabs?layout=vertical&width=600&mode=light
    * &palette=emerald&scenario=many&tint=off&collapsed=1&ai=1
    */
-  import { onDestroy } from 'svelte'
-  import { PALETTES, type PaletteId } from '../../../theme/palette'
-  import { getTheme, onThemeChange, setTheme, type ThemeMode, type ThemeState } from '../../../theme/theme'
+  import { onDestroy, tick } from 'svelte'
+  import { PALETTES, type PaletteId } from '../../theme/palette'
+  import { getTheme, onThemeChange, setTheme, type ThemeMode, type ThemeState } from '../../theme/theme'
   import BrowserChrome from '../BrowserChrome.svelte'
   import Favicon from '../Favicon.svelte'
   import Tab from '../Tab.svelte'
-  import { blankTab, TabsModel } from '../tabs.svelte'
+  import { blankTab, TabsModel } from './model.svelte'
   import type { TabLayout } from '../types'
   import { inkOn } from '../siteColor'
   import { urlParts } from '../url'
@@ -47,7 +47,17 @@
     return engine
   }
 
+  let chrome: ReturnType<typeof BrowserChrome> | undefined = $state()
+
   let engine = $state(build(initialScenario))
+  // В приложении фокус в адресную строку новой вкладки ставит ядро (FocusAddressBar).
+  const actions = $derived({
+    ...engine.actions,
+    onadd: () => {
+      engine.actions.onadd()
+      void tick().then(() => chrome?.focusAddress())
+    },
+  })
   const model = $derived(engine.model)
 
   function useScenario(name: Scenario) {
@@ -172,13 +182,14 @@
     <div class="window" style:width={width ? `${width}px` : '100%'}>
       <div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div>
       <BrowserChrome
+        bind:this={chrome}
         tabs={model.tabs}
         groups={model.groups}
         activeId={model.activeId}
         {layout}
         sidebarCollapsed={engine.sidebarCollapsed}
         aiPanelOpen={engine.aiPanelOpen}
-        actions={engine.actions}
+        {actions}
       >
         {#snippet page()}
           {#if model.active?.url && activeParts}

@@ -20,9 +20,16 @@
     onreload: () => void
     onstop: () => void
     onnavigate: (input: string) => void
-    onbookmark: () => void
-    onblocker: () => void
+    onbookmark?: () => void
+    onblocker?: () => void
   } = $props()
+
+  let address: ReturnType<typeof AddressBar> | undefined = $state()
+
+  /** Фокус в адресную строку по просьбе ядра (новая вкладка). */
+  export function focusAddress() {
+    address?.focus()
+  }
 </script>
 
 <div class="nav">
@@ -36,10 +43,12 @@
 
   <div class="address-wrap">
     {#key tab?.id}
-      <AddressBar url={tab?.url ?? ''} autofocus={!!tab && !tab.url} {onnavigate}>
+      <AddressBar bind:this={address} url={tab?.url ?? ''} {onnavigate}>
         {#snippet trailing()}
-          {#if tab?.url}
+          {#if tab?.url && onblocker}
             <BlockerBadge count={tab.blocked} onclick={onblocker} />
+          {/if}
+          {#if tab?.url && onbookmark}
             <IconButton
               icon="star"
               size={24}

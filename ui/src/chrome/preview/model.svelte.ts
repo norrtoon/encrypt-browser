@@ -1,10 +1,10 @@
 /**
- * Локальное состояние вкладок. Методы соответствуют будущим командам ядра:
- * add → OpenTab, close → CloseTab, select → ActivateTab, applyOrder → MoveTab,
+ * Состояние вкладок для превью. Методы соответствуют командам ядра: add → NewTab, close → CloseTab, select → ActivateTab, applyOrder → MoveTab,
  * update — применение события TabUpdated. Компоненты сами модель не меняют:
- * они вызывают колбэки, а владелец (превью, позже IPC-слой) решает, что делать.
+ * они вызывают колбэки, а владелец решает, что делать. В приложении владелец — ядро
+ * (../tabs.svelte.ts).
  */
-import type { TabData, TabGroup } from './types'
+import type { TabData, TabGroup } from '../types'
 
 let counter = 0
 export const newTabId = () => `t${++counter}`
@@ -14,6 +14,7 @@ export function blankTab(patch: Partial<TabData> = {}): TabData {
     id: newTabId(),
     title: '',
     url: '',
+    favicon: null,
     siteColor: null,
     pinned: false,
     groupId: null,

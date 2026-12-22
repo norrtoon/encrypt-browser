@@ -45,6 +45,8 @@ pub struct Tab {
     pub title: String,
     /// Адрес иконки сайта, если известен.
     pub favicon: Option<String>,
+    /// Цвет сайта `#rrggbb` (`site_color`), если он его задал.
+    pub site_color: Option<String>,
     pub loading: bool,
     pub can_go_back: bool,
     pub can_go_forward: bool,
@@ -65,6 +67,7 @@ impl Tab {
             url: url.into(),
             title: String::new(),
             favicon: None,
+            site_color: None,
             loading: false,
             can_go_back: false,
             can_go_forward: false,
@@ -471,7 +474,7 @@ mod tests {
         let json = serde_json::to_string(&tab).expect("tab serializes");
         assert_eq!(
             json,
-            r#"{"id":7,"url":"https://a.b/","title":"","favicon":null,"loading":false,"canGoBack":false,"canGoForward":false,"pinned":false,"audible":false,"muted":false}"#
+            r#"{"id":7,"url":"https://a.b/","title":"","favicon":null,"siteColor":null,"loading":false,"canGoBack":false,"canGoForward":false,"pinned":false,"audible":false,"muted":false}"#
         );
     }
 }

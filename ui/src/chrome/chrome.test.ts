@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { blankTab, TabsModel } from './tabs.svelte'
+import { blankTab, TabsModel } from './preview/model.svelte'
 import { displayTitle, inputToUrl, urlParts } from './url'
 
 const SEARCH = 'https://search.example.com/?q=%s'

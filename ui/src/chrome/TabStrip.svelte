@@ -11,61 +11,82 @@
     tabs,
     activeId,
     aiPanelOpen = false,
+    trafficLights = true,
     onselect,
     onclose,
     onadd,
     onreorder,
     onmove,
     ontogglemute,
+    ontabmenu,
     onai,
     onmenu,
   }: {
     tabs: TabData[]
     activeId: string | null
     aiPanelOpen?: boolean
-    onselect: (id: string) => void
+    /** Оставить место под кнопки окна macOS (в полноэкранном режиме их нет). */
+    trafficLights?: boolean
+    onselect: (id: string, options?: { keepFocus?: boolean }) => void
     onclose: (id: string) => void
     onadd: () => void
     onreorder: (ids: string[]) => void
     /** Сдвиг вкладки с клавиатуры (Alt+Shift+←/→). */
     onmove: (id: string, delta: -1 | 1) => void
     ontogglemute: (id: string) => void
-    onai: () => void
-    onmenu: () => void
+    ontabmenu?: (id: string, x: number, y: number) => void
+    onai?: () => void
+    onmenu?: () => void
   } = $props()
 
   const pinned = $derived(tabs.filter((t) => t.pinned))
   const regular = $derived(tabs.filter((t) => !t.pinned))
 
-  let strip: HTMLElement
+  let strip: HTMLElement | undefined
   let scroller: HTMLElement
   let list: HTMLElement
-  let pinnedList: HTMLElement | undefined = $state()
 
   /* ---- Ширины застывают при закрытии мышью, пока курсор в полосе (как в Chrome):
           следующая кнопка закрытия оказывается под курсором. ---- */
   let frozenWidth = $state<number | null>(null)
 
-  async function close(id: string, e?: MouseEvent | KeyboardEvent) {
-    const container = tabs.find((t) => t.id === id)?.pinned ? pinnedList! : list
-    const el = container.querySelector<HTMLElement>(`[data-flip-id="${id}"]`)
+  function close(id: string, e?: MouseEvent | KeyboardEvent) {
+    const el = strip?.querySelector<HTMLElement>(`[data-flip-id="${id}"]`)
     if (el && e instanceof MouseEvent && e.detail > 0 && !el.classList.contains('pinned')) {
       frozenWidth = el.getBoundingClientRect().width
     }
-    const before = snapshot(container)
-    if (el) ghostOut(el, container)
-    const focusAfter = e instanceof KeyboardEvent
     onclose(id)
-    await tick()
-    playFlip(container, before)
-    if (focusAfter) focusActive()
   }
 
-  async function add() {
-    const before = snapshot(list)
-    onadd()
-    await tick()
-    playFlip(list, before)
+  /* ---- Движение: список меняет владелец (ядро отвечает позже, вкладки меняют и меню, и
+          клавиши), поэтому анимируем сам приход нового списка, а не действие. ---- */
+  let shownOrder: string[] = []
+  /** Перетаскивание доводит вкладку до места само (sortable.ts). */
+  let settledByDrag = false
+
+  $effect.pre(() => {
+    const order = tabs.map((t) => (t.pinned ? `${t.id} pinned` : t.id))
+    const ids = new Set(tabs.map((t) => t.id))
+    const changed = order.length !== shownOrder.length || order.some((key, i) => key !== shownOrder[i])
+    shownOrder = order
+    const root = strip
+    if (!root || !changed) return
+    if (settledByDrag) {
+      settledByDrag = false
+      return
+    }
+    // DOM ещё прежний: запоминаем места, закрытые вкладки оставляем гаснуть «призраками».
+    const before = snapshot(root)
+    for (const el of root.querySelectorAll<HTMLElement>('[data-flip-id]')) {
+      // Призрак растягивает прокрутку: когда его не станет, края измеряем заново.
+      if (!ids.has(el.dataset.flipId!)) void ghostOut(el, el.parentElement!).then(measureOverflow)
+    }
+    void tick().then(() => playFlip(root, before))
+  })
+
+  function reorder(ids: string[]) {
+    settledByDrag = true
+    onreorder(ids)
   }
 
   /* ---- Переполнение: прокрутка колесом и мягкие края ---- */
@@ -96,30 +117,24 @@
     const id = activeId
     if (!id) return
     void tick().then(() =>
-      strip.querySelector(`[data-flip-id="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }),
+      strip?.querySelector(`[data-flip-id="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }),
     )
   })
 
   /* ---- Клавиатура (keyboard.ts) ---- */
-  function focusActive() {
-    strip.querySelector<HTMLElement>(`#tab-${activeId}`)?.focus()
-  }
+  const focusTab = (id: string | null) => strip?.querySelector<HTMLElement>(`#tab-${id}`)?.focus()
 
   function onkeydown(e: KeyboardEvent, id: string) {
     handleTabKey(e, id, tabs.map((t) => t.id), 'x', {
-      select: async (next) => {
-        onselect(next)
-        await tick()
-        focusActive()
+      select: (next) => {
+        onselect(next, { keepFocus: true })
+        focusTab(next)
       },
       close,
       move: async (moved, delta) => {
-        const container = tabs.find((t) => t.id === moved)?.pinned ? pinnedList! : list
-        const before = snapshot(container)
         onmove(moved, delta)
         await tick()
-        playFlip(container, before)
-        focusActive()
+        focusTab(moved)
       },
     })
   }
@@ -135,11 +150,11 @@
   onpointerleave={() => (frozenWidth = null)}
 >
   <!-- Место под «светофор» macOS -->
-  <div class="traffic-space"></div>
+  <div class="traffic-space" class:none={!trafficLights}></div>
 
   <div class="tabs" role="tablist" aria-label="Вкладки" aria-orientation="horizontal">
     {#if pinned.length}
-      <div class="pinned-list" bind:this={pinnedList} use:sortable={{ axis: 'x', onreorder }}>
+      <div class="pinned-list" use:sortable={{ axis: 'x', onreorder: reorder }}>
         {#each pinned as tab (tab.id)}
           <Tab
             {tab}
@@ -149,6 +164,7 @@
             {onselect}
             onclose={close}
             {ontogglemute}
+            onmenu={ontabmenu}
             {onkeydown}
           />
         {/each}
@@ -163,7 +179,7 @@
       onscroll={measureOverflow}
       {onwheel}
     >
-      <div class="list" bind:this={list} use:sortable={{ axis: 'x', onreorder }}>
+      <div class="list" bind:this={list} use:sortable={{ axis: 'x', onreorder: reorder }}>
         {#each regular as tab (tab.id)}
           <Tab
             {tab}
@@ -172,6 +188,7 @@
             {onselect}
             onclose={close}
             {ontogglemute}
+            onmenu={ontabmenu}
             {onkeydown}
           />
         {/each}
@@ -179,12 +196,16 @@
     </div>
   </div>
 
-  <IconButton icon="plus" label="Новая вкладка" onclick={add} />
+  <IconButton icon="plus" label="Новая вкладка" onclick={onadd} />
 
   <div class="drag-space"></div>
 
-  <IconButton icon="sparkle" label="ИИ-панель" tone="ai" pressed={aiPanelOpen} onclick={onai} />
-  <IconButton icon="more" label="Меню" onclick={onmenu} />
+  {#if onai}
+    <IconButton icon="sparkle" label="ИИ-панель" tone="ai" pressed={aiPanelOpen} onclick={onai} />
+  {/if}
+  {#if onmenu}
+    <IconButton icon="more" label="Меню" onclick={onmenu} />
+  {/if}
 </div>
 
 <style>
@@ -208,6 +229,10 @@
     height: 100%;
   }
 
+  .strip .traffic-space.none {
+    width: var(--space-1);
+  }
+
   .drag-space {
     flex: 1 0 var(--space-6);
     height: 100%;
@@ -228,6 +253,11 @@
     padding-right: var(--space-1);
     margin-right: var(--space-1);
     border-right: 1px solid var(--border);
+  }
+
+  .pinned-list > :global(.tab) {
+    flex: none;
+    width: 36px;
   }
 
   .scroller {
@@ -263,15 +293,18 @@
     padding: 5px 0;
   }
 
-  /* Ширина: делят место поровну, 120–220px; меньше — прокрутка. */
+  /* Ширина: делят место поровну, 120–220px; меньше — прокрутка. width нужен, чтобы ширина
+     всего списка не зависела от длины заголовков: иначе полоса дёргалась бы при их смене. */
   .list > :global(.tab) {
     flex: 1 1 220px;
+    width: 220px;
     min-width: var(--tab-min, 120px);
     max-width: 220px;
   }
 
   .frozen .list > :global(.tab) {
     flex: 0 0 var(--tab-frozen);
+    width: var(--tab-frozen);
     max-width: var(--tab-frozen);
   }
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   /*
-   * Значок сайта. Настоящие favicon придут от ядра; пока — запасной вариант:
+   * Значок сайта: favicon страницы. Если его нет или он не загрузился — запасной вариант:
    * буква домена на плашке цвета сайта, или глобус, если цвета нет.
    * Цвет плашки — данные страницы (siteColor), цвет буквы подбирается под контраст.
    */
@@ -8,7 +8,15 @@
   import { inkOn } from './siteColor'
   import { urlParts } from './url'
 
-  let { url, color, loading = false }: { url: string; color: string | null; loading?: boolean } = $props()
+  let {
+    url,
+    icon = null,
+    color,
+    loading = false,
+  }: { url: string; icon?: string | null; color: string | null; loading?: boolean } = $props()
+
+  /** Адрес иконки, которая не загрузилась. */
+  let failed = $state<string | null>(null)
 
   const letter = $derived((urlParts(url)?.host ?? '').replace(/[^\p{L}\p{N}]/gu, '').charAt(0).toUpperCase())
   const onColor = $derived(inkOn(color))
@@ -17,6 +25,8 @@
 <span class="favicon" aria-hidden="true">
   {#if loading}
     <span class="spinner"></span>
+  {:else if icon && icon !== failed}
+    <img src={icon} alt="" width="16" height="16" draggable="false" onerror={() => (failed = icon)} />
   {:else if color && letter}
     <span class="tile" style:--fav={color} style:--fav-on={onColor}>{letter}</span>
   {:else}
@@ -32,6 +42,12 @@
     width: 16px;
     height: 16px;
     color: var(--text-muted);
+  }
+
+  img {
+    display: block;
+    object-fit: contain;
+    border-radius: var(--radius-xs);
   }
 
   .tile {
