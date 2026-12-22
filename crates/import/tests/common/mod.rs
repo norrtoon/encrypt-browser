@@ -6,6 +6,8 @@
 // Каждый тестовый файл подключает модуль целиком и использует часть хелперов.
 #![allow(dead_code)]
 
+pub mod snss;
+
 use std::error::Error;
 use std::fs;
 use std::path::Path;

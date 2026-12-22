@@ -253,6 +253,7 @@ pub fn read_session(path: &Path) -> Result<ImportedSession> {
                 window: window_index,
                 index: out.tabs.len(),
                 pinned: tab.get("pinned").and_then(Value::as_bool).unwrap_or(false),
+                group: None,
             });
         }
         if !out.tabs.is_empty() {
@@ -327,5 +328,6 @@ pub fn import_profile(dir: &Path) -> Result<ImportedProfileData> {
         bookmarks,
         history,
         session,
+        session_problem: None,
     })
 }

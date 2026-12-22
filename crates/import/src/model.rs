@@ -83,6 +83,33 @@ pub struct ImportedTab {
     /// Порядок вкладки в окне, с нуля.
     pub index: usize,
     pub pinned: bool,
+    /// Номер группы в [`ImportedWindow::groups`].
+    pub group: Option<usize>,
+}
+
+/// Группа вкладок (Chrome / Edge / Brave).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedTabGroup {
+    /// Название; пустая строка, если его не задали.
+    pub title: String,
+    /// `None`, если цвет неизвестен.
+    pub color: Option<TabGroupColor>,
+    /// Группа свёрнута.
+    pub collapsed: bool,
+}
+
+/// Цвета групп вкладок Chromium.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabGroupColor {
+    Grey,
+    Blue,
+    Red,
+    Yellow,
+    Green,
+    Pink,
+    Purple,
+    Cyan,
+    Orange,
 }
 
 /// Окно с вкладками.
@@ -91,6 +118,8 @@ pub struct ImportedWindow {
     pub tabs: Vec<ImportedTab>,
     /// Индекс активной вкладки в `tabs`, если известен.
     pub selected_tab: Option<usize>,
+    /// Группы, в которых есть вкладки, по порядку появления.
+    pub groups: Vec<ImportedTabGroup>,
 }
 
 /// Сессия: окна с открытыми вкладками.
@@ -111,6 +140,19 @@ impl ImportedSession {
 pub struct ImportedProfileData {
     pub bookmarks: ImportedBookmarks,
     pub history: Vec<ImportedHistoryEntry>,
-    /// `None`, если файла сессии нет или формат пока не поддерживается.
+    /// `None`, если файла сессии нет или его не удалось прочитать
+    /// (тогда причина в `session_problem`).
     pub session: Option<ImportedSession>,
+    /// Почему не прочитаны вкладки. Остальные данные при этом импортированы.
+    pub session_problem: Option<SessionProblem>,
+}
+
+/// Причина, по которой вкладки не импортированы.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SessionProblem {
+    /// Браузер хранит вкладки зашифрованными.
+    Encrypted,
+    /// Файл повреждён или недоступен; текст ошибки для журнала.
+    Unreadable(String),
 }

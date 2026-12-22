@@ -130,7 +130,7 @@
 
 | Модуль | Статус |
 |---|---|
-| `import` — разбор файлов браузеров (без UI) | частично (P.T1): закладки и история Chrome / Edge / Brave и Firefox, вкладки Firefox, поиск профилей. Нет: вкладки Chrome (SNSS), Safari |
+| `import` — разбор файлов браузеров (без UI) | частично (P.T1, P.T3): закладки, история и открытые вкладки Chrome / Edge / Brave (SNSS, с группами) и Firefox, поиск профилей. Нет: зашифрованные сессии Chrome, Safari |
 | `ai-providers` | не начат |
 | `adblock` | не начат |
 | `passwords` — Keychain, генератор, CSV | не начат |

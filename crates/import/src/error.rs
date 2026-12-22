@@ -20,6 +20,8 @@ pub enum ImportError {
     },
     /// Файл прочитан, но его содержимое не соответствует формату.
     Format { path: PathBuf, message: String },
+    /// Содержимое зашифровано браузером, прочитать его нельзя.
+    Encrypted { path: PathBuf },
 }
 
 impl ImportError {
@@ -47,7 +49,10 @@ impl ImportError {
     /// Путь к файлу, на котором произошла ошибка.
     pub fn path(&self) -> &Path {
         match self {
-            Self::Io { path, .. } | Self::Database { path, .. } | Self::Format { path, .. } => path,
+            Self::Io { path, .. }
+            | Self::Database { path, .. }
+            | Self::Format { path, .. }
+            | Self::Encrypted { path } => path,
         }
     }
 
@@ -69,6 +74,9 @@ impl fmt::Display for ImportError {
             Self::Format { path, message } => {
                 write!(f, "unexpected format of {}: {message}", path.display())
             }
+            Self::Encrypted { path } => {
+                write!(f, "{} is encrypted by the browser", path.display())
+            }
         }
     }
 }
@@ -78,7 +86,7 @@ impl std::error::Error for ImportError {
         match self {
             Self::Io { source, .. } => Some(source),
             Self::Database { source, .. } => Some(source),
-            Self::Format { .. } => None,
+            Self::Format { .. } | Self::Encrypted { .. } => None,
         }
     }
 }
