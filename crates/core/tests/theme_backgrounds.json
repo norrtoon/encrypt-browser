@@ -1,0 +1,14 @@
+[
+  {"palette":"violet","accent":null,"dark":"#18181c","light":"#f3f3f7"},
+  {"palette":"emerald","accent":null,"dark":"#151a17","light":"#f1f4f2"},
+  {"palette":"blue","accent":null,"dark":"#16181d","light":"#f1f3f7"},
+  {"palette":"amber","accent":null,"dark":"#1b1814","light":"#f6f3f0"},
+  {"palette":"rose","accent":null,"dark":"#1c1717","light":"#f7f2f2"},
+  {"palette":"violet","accent":"#22c55e","dark":"#151916","light":"#f1f4f2"},
+  {"palette":"violet","accent":"#ff0000","dark":"#1c1716","light":"#f7f2f1"},
+  {"palette":"violet","accent":"#ffff00","dark":"#181914","light":"#f3f4f0"},
+  {"palette":"violet","accent":"#0000ff","dark":"#16181d","light":"#f2f3f7"},
+  {"palette":"violet","accent":"#00ffff","dark":"#141a1a","light":"#f0f4f4"},
+  {"palette":"violet","accent":"#000000","dark":"#1c1718","light":"#f6f2f3"},
+  {"palette":"violet","accent":"#7a4b2f","dark":"#1c1715","light":"#f6f2f0"}
+]

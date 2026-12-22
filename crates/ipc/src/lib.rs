@@ -6,8 +6,14 @@
 //!
 //! Транспорт (process messages CEF) описан в `docs/ipc.md`. Типы на стороне UI повторены
 //! в `ui/src/chrome/ipc.ts`; при изменении меняйте оба места.
+//!
+//! У страницы настроек свой протокол: [`settings`].
+
+pub mod settings;
 
 use encrypt_core::tabs::{Tab, TabId};
+use encrypt_core::theme::ThemeSettings;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// Схема, по которой отдаётся интерфейс из ресурсов `.app`.
@@ -106,6 +112,8 @@ pub enum Event {
     FocusAddressBar { select: bool },
     /// Введённый адрес не поддерживается: перехода не было, ввод нужно оставить в поле.
     AddressUnsupported,
+    /// Тему сменили в настройках. С какой темой интерфейс открывается, сказано в его адресе.
+    ThemeChanged { theme: ThemeSettings },
 }
 
 /// Ошибка разбора сообщения от UI.
@@ -129,18 +137,26 @@ impl std::error::Error for DecodeError {}
 impl Command {
     /// Разбирает команду из JSON, пришедшего от UI.
     pub fn decode(json: &str) -> Result<Self, DecodeError> {
-        if json.len() > MAX_MESSAGE_BYTES {
-            return Err(DecodeError::TooLarge(json.len()));
-        }
-        serde_json::from_str(json).map_err(DecodeError::Invalid)
+        decode(json)
     }
+}
+
+fn decode<T: DeserializeOwned>(json: &str) -> Result<T, DecodeError> {
+    if json.len() > MAX_MESSAGE_BYTES {
+        return Err(DecodeError::TooLarge(json.len()));
+    }
+    serde_json::from_str(json).map_err(DecodeError::Invalid)
+}
+
+fn encode<T: Serialize>(event: &T) -> String {
+    // Сериализация событий не может упасть: только строки, числа и bool.
+    serde_json::to_string(event).unwrap_or_else(|_| String::from("null"))
 }
 
 impl Event {
     /// Кодирует событие в JSON для UI.
     pub fn encode(&self) -> String {
-        // Сериализация этих типов не может упасть: только строки, числа и bool.
-        serde_json::to_string(self).unwrap_or_else(|_| String::from("null"))
+        encode(self)
     }
 }
 
@@ -311,6 +327,11 @@ mod tests {
         assert_eq!(
             Event::AddressUnsupported.encode(),
             r#"{"type":"AddressUnsupported"}"#
+        );
+        let theme = ThemeSettings::default();
+        assert_eq!(
+            Event::ThemeChanged { theme }.encode(),
+            r#"{"type":"ThemeChanged","theme":{"mode":"dark","palette":"violet","customAccent":null,"siteTint":true}}"#
         );
     }
 

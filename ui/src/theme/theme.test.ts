@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'
+import backgrounds from '../../../crates/core/tests/theme_backgrounds.json'
 import { contrast, hueDistance, oklchToRgb, parseHex, rgbToOklch, toHex } from './color'
 import {
   AI_MIN_HUE_DISTANCE,
@@ -10,7 +11,7 @@ import {
   schemeToTokens,
   type ResolvedMode,
 } from './palette'
-import { DEFAULT_THEME, tokensFor } from './theme'
+import { DEFAULT_THEME, tokensFor, type ThemeSettings } from './theme'
 
 const MODES: ResolvedMode[] = ['dark', 'light']
 const FLAGS = { transparency: true, powerSaving: false }
@@ -132,5 +133,18 @@ describe('токены', () => {
     for (const name of ['--bg', '--text'] as const) {
       expect(css).toContain(`${name}: ${t[name]};`)
     }
+  })
+})
+
+describe('фон, который ядро рисует до загрузки страниц', () => {
+  // Общий образец с crates/core/src/theme.rs.
+  test.each(backgrounds)('$palette $accent', ({ palette, accent, dark, light }) => {
+    const theme = { ...DEFAULT_THEME, palette, customAccent: accent } as ThemeSettings
+    expect(tokensFor(theme, 'dark')['--bg']).toBe(dark)
+    expect(tokensFor(theme, 'light')['--bg']).toBe(light)
+  })
+
+  test('в образце все палитры', () => {
+    for (const p of PALETTES) expect(backgrounds.some((b) => b.palette === p.id && !b.accent), p.id).toBe(true)
   })
 })

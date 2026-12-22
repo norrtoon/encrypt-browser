@@ -3,16 +3,31 @@
 pub mod closed;
 pub mod icon_color;
 pub mod locale;
+pub mod new_tab;
 pub mod site_color;
 pub mod tabs;
+pub mod theme;
 
 /// Адрес страницы новой вкладки (стартовая страница). Страница открывается во
 /// вкладке сайта и моста IPC не получает (docs/tabs.md).
 pub const NEW_TAB_URL: &str = "encrypt://newtab/";
 
+/// Адрес страницы настроек. Открывается вкладкой, у которой свой мост (docs/ipc.md).
+pub const SETTINGS_URL: &str = "encrypt://settings/";
+
 /// `true`, если `url` — страница новой вкладки (`encrypt://newtab`, с путём или без).
 pub fn is_new_tab_url(url: &str) -> bool {
-    url.strip_prefix("encrypt://newtab")
+    has_origin(url, "encrypt://newtab")
+}
+
+/// `true`, если `url` — страница настроек (`encrypt://settings`, с путём или без).
+pub fn is_settings_url(url: &str) -> bool {
+    has_origin(url, "encrypt://settings")
+}
+
+/// `url` начинается ровно с `origin` и дальше идёт путь, запрос или фрагмент.
+pub fn has_origin(url: &str, origin: &str) -> bool {
+    url.strip_prefix(origin)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
 }
 
