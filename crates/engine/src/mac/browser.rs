@@ -1889,6 +1889,13 @@ wrap_window_delegate! {
         fn preferred_size(&self, _view: Option<&mut View>) -> Size {
             Size { width: self.size.0, height: self.size.1 }
         }
+
+        // У всплывающих окон сайтов фон обычный.
+        fn on_theme_changed(&self, view: Option<&mut View>) {
+            if self.ui_view.borrow().is_some() {
+                settings::paint(view);
+            }
+        }
     }
 
     impl PanelDelegate {}
@@ -1922,7 +1929,6 @@ wrap_window_delegate! {
                     state.app_name.clone()
                 };
                 window.set_title(Some(&CefString::from(app_name.as_str())));
-                window.set_background_color(settings::background());
             } else if popup.is_some() {
                 window.add_child_view(popup.as_mut());
                 if let Some(layout) = &layout {
@@ -1990,14 +1996,9 @@ wrap_window_delegate! {
             }
         }
 
-        // Сменилась тема macOS или режим в настройках. CEF при этом сбрасывает фон окна.
-        fn on_theme_colors_changed(&self, window: Option<&mut Window>, _chrome_theme: i32) {
+        // Сменилась тема macOS или режим в настройках.
+        fn on_theme_colors_changed(&self, _window: Option<&mut Window>, _chrome_theme: i32) {
             settings::appearance_changed();
-            if let Some(window) = window
-                && self.ui_view.borrow().is_some()
-            {
-                window.set_background_color(settings::background());
-            }
         }
 
         fn on_window_closing(&self, window: Option<&mut Window>) {
@@ -2158,6 +2159,10 @@ wrap_browser_view_delegate! {
         fn maximum_size(&self, _view: Option<&mut View>) -> Size {
             Size { width: 1, height: UI_BAR_HEIGHT }
         }
+
+        fn on_theme_changed(&self, view: Option<&mut View>) {
+            settings::paint(view);
+        }
     }
 
     impl BrowserViewDelegate {
@@ -2172,7 +2177,12 @@ wrap_browser_view_delegate! {
         size: (i32, i32),
     }
 
-    impl ViewDelegate {}
+    impl ViewDelegate {
+        // Виден, пока страница не нарисовалась: сайт рисует свой фон поверх.
+        fn on_theme_changed(&self, view: Option<&mut View>) {
+            settings::paint(view);
+        }
+    }
 
     impl BrowserViewDelegate {
         fn on_popup_browser_view_created(

@@ -337,11 +337,17 @@ define_class!(
         // Подменю «Поисковик» перед показом.
         #[unsafe(method(menuNeedsUpdate:))]
         fn menu_needs_update(&self, menu: &NSMenu) {
+            let selected = (self.ivars().selected_search_engine)();
             menu.removeAllItems();
             for (index, name) in (self.ivars().search_engines)().iter().enumerate() {
                 let action = Some(sel!(selectEncryptSearchEngine:));
                 let item = add(self.mtm(), menu, name, action, "");
                 item.setTag(index as isize);
+                item.setState(if selected == Some(index) {
+                    NSControlStateValueOn
+                } else {
+                    NSControlStateValueOff
+                });
                 // SAFETY: цель живёт до конца процесса (MENU_TARGET).
                 unsafe { item.setTarget(Some(self)) };
             }
@@ -358,13 +364,6 @@ define_class!(
                     ENTER_FULLSCREEN
                 };
                 item.setTitle(&NSString::from_str(title));
-            } else if item.action() == Some(sel!(selectEncryptSearchEngine:)) {
-                let selected = (self.ivars().selected_search_engine)();
-                item.setState(if selected.is_some_and(|index| index as isize == item.tag()) {
-                    NSControlStateValueOn
-                } else {
-                    NSControlStateValueOff
-                });
             } else if item.action() == Some(sel!(reopenEncryptClosed:)) {
                 return (self.ivars().can_reopen_closed)().into();
             }

@@ -185,16 +185,28 @@ pub(super) fn appearance_changed() {
     }
 }
 
-/// Красит фон окон под вьюшками.
+/// Красит окно или вьюшку в фон темы. CEF сбрасывает его при каждой смене темы и когда
+/// вьюшка встаёт в окно, поэтому вызывается из `on_theme_changed`.
+pub(super) fn paint(view: Option<&mut View>) {
+    if let Some(view) = view {
+        view.set_background_color(background());
+    }
+}
+
+/// Перекрашивает открытые окна и вкладки: сменился режим или палитра.
 fn paint_windows() {
-    let color = background();
-    let windows: Vec<Window> = state()
-        .windows
-        .iter()
-        .filter_map(|window| window.window.clone())
-        .collect();
-    for window in windows {
-        window.set_background_color(color);
+    let views: Vec<View> = {
+        let state = state();
+        let windows = state.windows.iter();
+        windows
+            .flat_map(|window| {
+                let tabs = window.tabs.iter().map(|tab| View::from(&tab.view));
+                window.window.iter().map(View::from).chain(tabs)
+            })
+            .collect()
+    };
+    for mut view in views {
+        paint(Some(&mut view));
     }
 }
 

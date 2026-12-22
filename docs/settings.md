@@ -39,7 +39,7 @@
 
 Интерфейс, новая вкладка и настройки открываются с темой в адресе: `?mode=light&palette=rose&accent=%2322c55e&tint=0` (`ThemeSettings::query` → `ui/src/theme/query.ts`). Скрипт страницы подключён с `blocking="render"`: до него Chromium ничего не рисует, поэтому запасной тёмный фон из `theme.css` не виден.
 
-Фон окна и вьюшек до первого кадра красит ядро. Цвет `--bg` считается в `encrypt_core::theme` той же формулой, что в `ui/src/theme/palette.ts`; общий образец `crates/core/tests/theme_backgrounds.json` прогоняют тесты обеих сторон.
+Фон окна и вьюшек до первого кадра красит ядро в `on_theme_changed`: CEF сбрасывает его при каждой смене темы и когда вьюшка встаёт в окно. На вкладках сайтов этот фон виден, только пока страница не нарисовалась; `BrowserSettings.background_color` им не ставится, иначе он стал бы фоном сайтов, которые свой не задали. Цвет `--bg` считается в `encrypt_core::theme` той же формулой, что в `ui/src/theme/palette.ts`; общий образец `crates/core/tests/theme_backgrounds.json` прогоняют тесты обеих сторон.
 
 ### Режим «Как в системе»
 
