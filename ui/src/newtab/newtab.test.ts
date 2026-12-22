@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest'
+import inputCases from '../../../crates/search/tests/input_cases.json'
 import { contrast, parseHex } from '../theme/color'
 import { AA, computeScheme, PALETTES, type ResolvedMode } from '../theme/palette'
-import { destination, engineById, ENGINES, searchUrl } from './engines'
+import { destination, engineById, engineChoices, engineFromQuery, ENGINES, searchUrl } from './engines'
 import { resolveInput } from './input'
 import { defaultSettings, parseSettings, themeFromQuery } from './settings'
 import { colorFromHost, DEFAULT_SITES, gridColumns, inkOn, letterOf, MAX_SITES, titleFromUrl } from './sites'
@@ -9,50 +10,19 @@ import { GRADIENT_SPOTS, gradientContrast, MIN_VEIL, statsFromPixels, veilAlpha 
 
 const MODES: ResolvedMode[] = ['dark', 'light']
 
-describe('разбор ввода: адрес или поиск', () => {
-  const url = (text: string) => {
-    const r = resolveInput(text)
-    return r?.kind === 'url' ? r.url : null
-  }
-  const isSearch = (text: string) => resolveInput(text)?.kind === 'search'
-
-  test('домены открываются по https', () => {
-    expect(url('example.org')).toBe('https://example.org/')
-    expect(url('ru.wikipedia.org/wiki/Браузер')).toBe('https://ru.wikipedia.org/wiki/%D0%91%D1%80%D0%B0%D1%83%D0%B7%D0%B5%D1%80')
-    expect(url('sub.example.co.uk/path?q=1#top')).toBe('https://sub.example.co.uk/path?q=1#top')
-    expect(url('кто.рф')).toBe('https://xn--j1ail.xn--p1ai/')
-    expect(url('example.org.')).toBe('https://example.org./')
-  })
-
-  test('localhost, IP и порты', () => {
-    expect(url('localhost')).toBe('https://localhost/')
-    expect(url('localhost:5173')).toBe('https://localhost:5173/')
-    expect(url('192.168.0.1:8080/admin')).toBe('https://192.168.0.1:8080/admin')
-    expect(isSearch('localhost:99999')).toBe(true)
-    expect(isSearch('999.1.1.1')).toBe(true)
-  })
-
-  test('адреса со схемой — как есть', () => {
-    expect(url('https://example.org/a b'.replace(' ', '%20'))).toBe('https://example.org/a%20b')
-    expect(url('http://example.org')).toBe('http://example.org/')
-    expect(url('encrypt://settings/')).toBe('encrypt://settings/')
-    expect(url('about:blank')).toBe('about:blank')
-  })
-
-  test('опасные и непонятные схемы — поиск, а не переход', () => {
-    expect(isSearch('javascript:alert(1)')).toBe(true)
-    expect(isSearch('data:text/html,<b>x</b>')).toBe(true)
-    expect(isSearch('vbscript:x')).toBe(true)
-  })
-
-  test('обычные запросы', () => {
-    expect(isSearch('погода')).toBe(true)
-    expect(isSearch('как выбрать браузер')).toBe(true)
-    expect(isSearch('example.org что это')).toBe(true)
-    expect(isSearch('news')).toBe(true)
-    expect(isSearch('3.14')).toBe(true)
-    expect(isSearch('C++')).toBe(true)
-    expect(resolveInput('   ')).toBeNull()
+describe('разбор ввода: адрес, поиск или отказ', () => {
+  // Общий образец с адресной строкой (crates/search/tests/input.rs).
+  test.each(inputCases)('$group: $input', ({ input, expect: expected }) => {
+    const r = resolveInput(input)
+    const actual =
+      r === null
+        ? null
+        : r.kind === 'url'
+          ? { url: r.url }
+          : r.kind === 'search'
+            ? { search: r.query }
+            : { unsupported: true }
+    expect(actual).toEqual(expected)
   })
 })
 
@@ -83,9 +53,43 @@ describe('поисковики', () => {
 
   test('destination: адрес — переход, текст — поиск', () => {
     const ddg = engineById('duckduckgo')
-    expect(destination('github.com', ddg)).toBe('https://github.com/')
-    expect(destination('github', ddg)).toBe('https://duckduckgo.com/?q=github')
+    expect(destination('github.com', ddg)).toEqual({ kind: 'open', url: 'https://github.com/' })
+    expect(destination('github', ddg)).toEqual({ kind: 'open', url: 'https://duckduckgo.com/?q=github' })
     expect(destination('', ddg)).toBeNull()
+  })
+
+  test('неподдерживаемый ввод не уходит поисковику', () => {
+    const unsupported = inputCases.filter((c) => c.expect && 'unsupported' in c.expect)
+    expect(unsupported.length).toBeGreaterThan(20)
+    for (const c of unsupported)
+      expect(destination(c.input, engineById('google')), c.input).toEqual({ kind: 'unsupported' })
+  })
+
+  test('поисковик браузера из адреса страницы', () => {
+    expect(engineFromQuery('?engine=yandex').id).toBe('yandex')
+    expect(engineFromQuery('').id).toBe('google')
+    expect(engineFromQuery('?engine=altavista').id).toBe('google')
+    const query = (name: string, template: string) =>
+      `?${new URLSearchParams({ engine: 'custom', name, template })}`
+    const custom = engineFromQuery(query('Свой', 'https://s.example/?q=%s'))
+    expect(custom).toMatchObject({ id: 'custom', name: 'Свой', letter: 'С' })
+    expect(searchUrl(custom, 'a&b $&')).toBe('https://s.example/?q=a%26b%20%24%26')
+    expect(engineChoices(custom).at(-1)).toBe(custom)
+    expect(engineFromQuery(query('Л', 'http://localhost:8080/?q=%s')).id).toBe('custom')
+    for (const bad of [
+      '',
+      'https://s.example/',
+      'https://%s.example/',
+      'https://s.example/?q=%s&w=%s',
+      'http://s.example/?q=%s',
+      'http://127.evil.example/?q=%s',
+      'http://localhost@evil.example/?q=%s',
+      'https://u:p@s.example/?q=%s',
+      'javascript:alert(%s)',
+      'https:///%s/x',
+      'https://s.example/ ?q=%s',
+    ])
+      expect(engineFromQuery(query('x', bad)).id, bad).toBe('google')
   })
 
   test('неизвестный поисковик — по умолчанию', () => {
@@ -103,7 +107,6 @@ describe('настройки', () => {
   test('сохраняются только корректные поля и сайты', () => {
     const s = parseSettings(
       JSON.stringify({
-        engine: 'yandex',
         showSites: false,
         wallpaper: 'dusk',
         sites: [
@@ -114,7 +117,6 @@ describe('настройки', () => {
         ],
       }),
     )
-    expect(s.engine).toBe('yandex')
     expect(s.showSites).toBe(false)
     expect(s.wallpaper).toBe('dusk')
     expect(s.sites[0].id).toBe('a')
@@ -130,11 +132,10 @@ describe('настройки', () => {
 })
 
 describe('сайты', () => {
-  test('по умолчанию 4 сайта, обои «Сияние», Google', () => {
+  test('по умолчанию 4 сайта, обои «Сияние»', () => {
     expect(DEFAULT_SITES.map((s) => s.title)).toEqual(['YouTube', 'GitHub', 'Gmail', 'Reddit'])
     const d = parseSettings(null)
     expect(d.wallpaper).toBe('aurora')
-    expect(d.engine).toBe('google')
   })
 
   test('сетка: один ряд до 5 плиток, дальше два ровных ряда', () => {

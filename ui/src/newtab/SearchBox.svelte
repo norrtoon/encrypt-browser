@@ -1,20 +1,24 @@
 <script lang="ts">
   /*
-   * Крупное поле поиска. Фокус при открытии, Enter — поиск выбранным поисковиком
-   * или переход, если введён адрес. Слева — переключатель поисковика.
+   * Крупное поле поиска. Enter — поиск выбранным поисковиком или переход, если введён
+   * адрес. Слева — переключатель поисковика. При открытии фокус не берёт: на новой
+   * вкладке ввод идёт в адресную строку, и два поля не должны выглядеть активными.
    */
   import Icon from '../chrome/Icon.svelte'
   import { dismiss } from './dismiss'
   import EngineBadge from './EngineBadge.svelte'
-  import { destination, ENGINES, type EngineId, type SearchEngine } from './engines'
+  import { destination, engineChoices, type SearchEngine } from './engines'
 
   let {
     engine,
+    browserEngine,
     onengine,
     ongo,
   }: {
     engine: SearchEngine
-    onengine: (id: EngineId) => void
+    /** Поисковик, выбранный в браузере. */
+    browserEngine: SearchEngine
+    onengine: (engine: SearchEngine) => void
     /** Переход по адресу (в приложении — location.assign). */
     ongo: (url: string) => void
   } = $props()
@@ -24,18 +28,20 @@
   let menuOpen = $state(false)
   let menu: HTMLElement | undefined = $state()
 
-  $effect(() => {
-    input.focus()
-  })
+  /** Введён адрес, который браузер не открывает. */
+  let unsupported = $state(false)
+  /** Клавиатура у страницы. Поле остаётся `:focus`, и когда ввод ушёл в адресную строку. */
+  let pageFocused = $state(document.hasFocus())
 
   function submit(e: SubmitEvent) {
     e.preventDefault()
-    const url = destination(value, engine)
-    if (url) ongo(url)
+    const target = destination(value, engine)
+    unsupported = target?.kind === 'unsupported'
+    if (target?.kind === 'open') ongo(target.url)
   }
 
-  function choose(id: EngineId) {
-    onengine(id)
+  function choose(choice: SearchEngine) {
+    onengine(choice)
     menuOpen = false
     input.focus()
   }
@@ -57,7 +63,9 @@
   }
 </script>
 
-<form class="search" role="search" onsubmit={submit}>
+<svelte:window onfocus={() => (pageFocused = true)} onblur={() => (pageFocused = false)} />
+
+<form class="search" class:page-focused={pageFocused} role="search" onsubmit={submit}>
   <div class="engine-wrap">
     <button
       type="button"
@@ -82,8 +90,8 @@
         use:dismiss={() => (menuOpen = false)}
         onkeydown={onMenuKey}
       >
-        {#each ENGINES as e (e.id)}
-          <button type="button" role="menuitemradio" aria-checked={e.id === engine.id} onclick={() => choose(e.id)}>
+        {#each engineChoices(browserEngine) as e (e.id)}
+          <button type="button" role="menuitemradio" aria-checked={e.id === engine.id} onclick={() => choose(e)}>
             <EngineBadge engine={e} size={18} />
             <span>{e.name}</span>
             {#if e.id === engine.id}<span class="check">✓</span>{/if}
@@ -104,11 +112,16 @@
     autocapitalize="off"
     spellcheck="false"
     enterkeyhint="go"
+    aria-invalid={unsupported}
+    aria-describedby={unsupported ? 'search-error' : undefined}
+    oninput={() => (unsupported = false)}
   />
 
   <button type="submit" class="go" aria-label="Найти" title="Найти" disabled={!value.trim()}>
     <Icon name="search" />
   </button>
+
+  {#if unsupported}<p class="error" id="search-error" role="alert">Адрес не поддерживается</p>{/if}
 </form>
 
 <style>
@@ -140,7 +153,7 @@
     pointer-events: none;
   }
 
-  .search:focus-within::after {
+  .search.page-focused:focus-within::after {
     opacity: 1;
   }
 
@@ -159,6 +172,20 @@
 
   input::placeholder {
     color: var(--text-muted);
+  }
+
+  /* Под полем, поверх отступа: страница не сдвигается. */
+  .error {
+    position: absolute;
+    top: calc(100% + var(--space-1));
+    left: var(--space-4);
+    margin: 0;
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-sm);
+    background: var(--surface-overlay);
+    color: var(--danger-text);
+    font-size: var(--text-base);
+    line-height: 24px;
   }
 
   .engine-wrap {

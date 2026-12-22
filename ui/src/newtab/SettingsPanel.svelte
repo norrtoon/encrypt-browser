@@ -4,12 +4,14 @@
    * Панель — нативный popover: закрывается кликом мимо и Esc без своего кода.
    */
   import EngineBadge from './EngineBadge.svelte'
-  import { ENGINES, type EngineId } from './engines'
+  import { engineChoices, type SearchEngine } from './engines'
   import { WALLPAPERS, type NewTabSettings, type WallpaperId } from './settings'
 
   let {
     id,
     settings,
+    engine,
+    browserEngine,
     hasImage,
     imageError,
     onengine,
@@ -21,9 +23,12 @@
   }: {
     id: string
     settings: NewTabSettings
+    engine: SearchEngine
+    /** Поисковик, выбранный в браузере. */
+    browserEngine: SearchEngine
     hasImage: boolean
     imageError: string
-    onengine: (id: EngineId) => void
+    onengine: (engine: SearchEngine) => void
     onwallpaper: (id: WallpaperId) => void
     onimage: (file: File) => void
     onremoveimage: () => void
@@ -38,11 +43,11 @@
   <h2>Новая вкладка</h2>
 
   <fieldset>
-    <legend>Поисковик</legend>
+    <legend>Поисковик на этой странице</legend>
     <div class="engines">
-      {#each ENGINES as e (e.id)}
-        <label class="option" class:checked={settings.engine === e.id}>
-          <input type="radio" name="engine" value={e.id} checked={settings.engine === e.id} onchange={() => onengine(e.id)} />
+      {#each engineChoices(browserEngine) as e (e.id)}
+        <label class="option" class:checked={engine.id === e.id}>
+          <input type="radio" name="engine" value={e.id} checked={engine.id === e.id} onchange={() => onengine(e)} />
           <EngineBadge engine={e} size={16} />
           <span>{e.name}</span>
         </label>

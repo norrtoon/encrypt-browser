@@ -7,7 +7,7 @@
   import { onDestroy } from 'svelte'
   import Icon from '../chrome/Icon.svelte'
   import { getTheme, onThemeChange, type ThemeState } from '../theme/theme'
-  import { engineById } from './engines'
+  import { engineFromQuery, type SearchEngine } from './engines'
   import SearchBox from './SearchBox.svelte'
   import { loadSettings, saveSettings, type NewTabSettings } from './settings'
   import SettingsPanel from './SettingsPanel.svelte'
@@ -27,7 +27,19 @@
   let { go = (url: string) => location.assign(url) }: { go?: (url: string) => void } = $props()
 
   let settings = $state<NewTabSettings>(loadSettings())
-  const engine = $derived(engineById(settings.engine))
+
+  // Поисковик браузера (меню «Encrypt → Поисковик») приходит в адресе страницы. Выбор на
+  // странице действует только на ней; новый выбор в меню важнее: ядро меняет адрес
+  // открытой страницы без перезагрузки и шлёт popstate.
+  let browserEngine = $state.raw(engineFromQuery(location.search))
+  let picked = $state.raw<SearchEngine | null>(null)
+  const engine = $derived(picked ?? browserEngine)
+  const pick = (choice: SearchEngine) => (picked = choice)
+
+  function onpopstate() {
+    browserEngine = engineFromQuery(location.search)
+    picked = null
+  }
 
   function update(patch: Partial<NewTabSettings>) {
     settings = { ...settings, ...patch }
@@ -88,12 +100,14 @@
   const onWallpaper = $derived(settings.wallpaper !== 'none')
 </script>
 
+<svelte:window {onpopstate} />
+
 <Wallpaper id={settings.wallpaper} {imageUrl} {veil} />
 
 <div class="page" class:on-wallpaper={onWallpaper}>
   <main>
     <h1 class="wordmark">Encrypt</h1>
-    <SearchBox {engine} onengine={(id) => update({ engine: id })} ongo={go} />
+    <SearchBox {engine} {browserEngine} onengine={pick} ongo={go} />
     {#if settings.showSites}
       <SiteGrid sites={settings.sites} onchange={(sites) => update({ sites })} />
     {/if}
@@ -113,9 +127,11 @@
 <SettingsPanel
   id="newtab-settings"
   {settings}
+  {engine}
+  {browserEngine}
   {hasImage}
   {imageError}
-  onengine={(id) => update({ engine: id })}
+  onengine={pick}
   onwallpaper={(id) => update({ wallpaper: id })}
   onimage={pickImage}
   onremoveimage={removeImage}

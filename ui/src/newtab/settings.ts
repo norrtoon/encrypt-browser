@@ -1,12 +1,12 @@
 /**
  * Настройки страницы новой вкладки. У страницы нет моста к ядру, поэтому
- * они живут в localStorage этой страницы (origin encrypt://newtab).
+ * они живут в localStorage этой страницы (origin encrypt://newtab). Поисковика здесь
+ * нет: он общий для браузера и приходит в адресе страницы (engines.ts).
  * Всё прочитанное проверяется: повреждённые данные заменяются значениями по умолчанию.
  */
 import { isHex } from '../theme/color'
 import { PALETTES, type PaletteId } from '../theme/palette'
 import type { ThemeSettings } from '../theme/theme'
-import { DEFAULT_ENGINE, ENGINES, type EngineId } from './engines'
 import { resolveInput } from './input'
 import { DEFAULT_SITES, MAX_SITES, type Site } from './sites'
 
@@ -19,7 +19,6 @@ export const WALLPAPERS: readonly { id: Exclude<WallpaperId, 'custom'>; name: st
 ]
 
 export interface NewTabSettings {
-  engine: EngineId
   showSites: boolean
   sites: Site[]
   wallpaper: WallpaperId
@@ -29,7 +28,6 @@ export const STORAGE_KEY = 'encrypt.newtab.v1'
 
 export function defaultSettings(): NewTabSettings {
   return {
-    engine: DEFAULT_ENGINE,
     showSites: true,
     sites: DEFAULT_SITES.map((s) => ({ ...s })),
     wallpaper: 'aurora',
@@ -63,7 +61,6 @@ export function parseSettings(raw: string | null): NewTabSettings {
   if (!data || typeof data !== 'object') return base
   const d = data as Record<string, unknown>
   return {
-    engine: ENGINES.some((e) => e.id === d.engine) ? (d.engine as EngineId) : base.engine,
     showSites: typeof d.showSites === 'boolean' ? d.showSites : base.showSites,
     sites: Array.isArray(d.sites) ? d.sites.filter(validSite).slice(0, MAX_SITES) : base.sites,
     wallpaper: typeof d.wallpaper === 'string' && WALLPAPER_IDS.has(d.wallpaper) ? (d.wallpaper as WallpaperId) : base.wallpaper,
