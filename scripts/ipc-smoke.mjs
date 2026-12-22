@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Проверка IPC, вкладок и изоляции служебной вьюшки и страницы новой вкладки
-// (задания 0.3 и 1.1, docs/ipc.md, docs/tabs.md) через Chrome DevTools Protocol.
+// (задания 0.3, 1.1 и 1.2, docs/ipc.md, docs/tabs.md) через Chrome DevTools Protocol.
 // Без зависимостей: Node ≥ 22 (встроенный WebSocket).
 //
 // Запуск (стартовая страница должна быть example.com):
@@ -88,7 +88,7 @@ const site = await Session.open(siteT)
 const siteUrl = () => site.evaluate('location.href')
 const uiState = () =>
   ui.evaluate(`({
-    address: document.querySelector('.address')?.value,
+    address: document.querySelector('.address input')?.value,
     back: !document.querySelector('[aria-label="Назад"]')?.disabled,
     forward: !document.querySelector('[aria-label="Вперёд"]')?.disabled,
   })`)
@@ -109,6 +109,12 @@ check(
 )
 
 // --- Команды ---------------------------------------------------------------
+// Дожидаемся, пока страница откроется: адрес во вкладке виден ещё до ответа сайта, а
+// переход с неоткрывшейся страницы не попал бы в историю, и «Назад» осталась бы неактивной.
+await waitFor(
+  () => site.evaluate(`location.href.startsWith('https://example.com') && document.readyState === 'complete'`),
+  15000,
+)
 await waitFor(async () => (await uiState())?.address?.startsWith('https://example.com'))
 check(
   (await uiState())?.address?.startsWith('https://example.com'),
@@ -118,7 +124,7 @@ check(
 check((await uiState())?.back === false, 'кнопка «Назад» неактивна на первой странице')
 
 await ui.evaluate(`(() => {
-  const input = document.querySelector('.address')
+  const input = document.querySelector('.address input')
   input.focus()
   input.value = 'example.org'
   input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -129,7 +135,7 @@ check(!!navigated, 'Enter в адресной строке → Navigate (example
 const backOn = await waitFor(async () => (await uiState())?.back)
 check(!!backOn, '«Назад» стала активной после перехода')
 
-// Отклик: клик по «Назад» → первое событие NavigationState от ядра.
+// Отклик: клик по «Назад» → первое событие ядра.
 const latency = await ui.evaluate(`new Promise((resolve) => {
   const prev = window.__encryptReceive
   let t0 = 0
@@ -205,7 +211,8 @@ site2.close()
 // --- Вкладки -----------------------------------------------------------------
 const uiTabs = () =>
   ui.evaluate(`[...document.querySelectorAll('.tab')].map((t) => ({
-    label: t.querySelector('.label')?.textContent, active: t.getAttribute('aria-selected') === 'true' }))`)
+    label: t.querySelector('.title')?.textContent ?? t.ariaLabel, pinned: t.classList.contains('pinned'),
+    active: t.getAttribute('aria-selected') === 'true', name: t.ariaLabel }))`)
 const newTabPages = async () => (await targets()).filter((t) => t.url.startsWith('encrypt://newtab'))
 
 check((await uiTabs())?.length === 1, 'в начале одна вкладка', JSON.stringify(await uiTabs()))
@@ -218,7 +225,7 @@ const twoTabs = await waitFor(async () => (await uiTabs())?.length === 2 && (awa
 check(!!twoTabs, 'полоса вкладок: две вкладки, активна новая', JSON.stringify(await uiTabs()))
 check((await uiState())?.address === '', 'на новой вкладке адресная строка пустая', (await uiState())?.address)
 check(
-  (await ui.evaluate(`document.activeElement?.classList.contains('address')`)) === true,
+  (await ui.evaluate(`document.activeElement?.ariaLabel === 'Адресная строка'`)) === true,
   'фокус в адресной строке',
 )
 if (ntT) {
@@ -249,7 +256,7 @@ const list = await ui.evaluate(`new Promise((resolve) => {
   const prev = window.__encryptReceive
   window.__encryptReceive = (e) => { prev(e); if (e.type === 'TabsChanged') { window.__encryptReceive = prev;
     resolve(e) } }
-  document.querySelector('.tab').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }))
+  document.querySelector('.tab').click()
   setTimeout(() => resolve(null), 2000)
 })`)
 check(ids === null, 'команды с несуществующей вкладкой игнорируются')
@@ -260,6 +267,51 @@ const [firstId, newId] = list ? list.tabs.map((t) => t.id) : []
 await ui.evaluate(`window.encryptIpc.send(JSON.stringify({ type: 'MoveTab', id: ${newId}, index: 0 }))`)
 const moved = await waitFor(async () => (await uiTabs())?.[0]?.label === 'Новая вкладка')
 check(!!moved, 'MoveTab переставляет вкладки', JSON.stringify(await uiTabs()))
+
+// Звук: команда ядра меняет состояние вкладки.
+const mute = (muted) =>
+  ui.evaluate(`window.encryptIpc.send(JSON.stringify({ type: 'SetTabMuted', id: ${newId}, muted: ${muted} }))`)
+await mute(true)
+check(!!(await waitFor(async () => (await uiTabs())?.[0]?.name.includes('звук выключен'))), 'SetTabMuted выключает звук вкладки')
+await mute(false)
+check(!!(await waitFor(async () => !(await uiTabs())?.[0]?.name.includes('звук'))), 'SetTabMuted включает звук обратно')
+
+// Чего в браузере ещё нет, того нет и в полосе.
+const extraButtons = await ui.evaluate(`[...document.querySelectorAll('button')].map((b) => b.ariaLabel)
+  .filter((l) => !/^(Назад|Вперёд|Обновить|Остановить загрузку|Новая вкладка|Закрыть вкладку.*)$/.test(l))`)
+check(extraButtons?.length === 0, 'в интерфейсе нет неработающих кнопок', extraButtons?.join())
+
+// 20 вкладок: полоса успевает за кадром (16 мс) при переключении и переносе.
+await ui.evaluate(`for (let i = 0; i < 18; i++) window.encryptIpc.send(JSON.stringify({ type: 'NewTab' }))`)
+check(!!(await waitFor(async () => (await uiTabs())?.length === 20)), 'открыто 20 вкладок', `${(await uiTabs())?.length}`)
+await sleep(1500)
+const many = await ui.evaluate(`(async () => {
+  const times = []
+  const id = (t) => Number(t.dataset.sortId)
+  for (let i = 0; i < 20; i++) {
+    const tabs = [...document.querySelectorAll('.tab')]
+    const prev = window.__encryptReceive
+    times.push(await new Promise((resolve) => {
+      const t0 = performance.now()
+      window.__encryptReceive = (e) => { prev(e)
+        if (e.type !== 'TabsChanged') return
+        window.__encryptReceive = prev
+        // Обновление DOM Svelte — в микрозадаче; дальше считаем раскладку.
+        queueMicrotask(() => queueMicrotask(() => { document.querySelector('.list').offsetWidth
+          resolve(performance.now() - t0) })) }
+      window.encryptIpc.send(JSON.stringify(i % 2 ? { type: 'MoveTab', id: id(tabs[i % 18 + 1]), index: 3 }
+        : { type: 'ActivateTab', id: id(tabs[(i * 7) % 20]) }))
+    }))
+    await new Promise((r) => setTimeout(r, 60))
+  }
+  return times.sort((a, b) => a - b)
+})()`)
+check(many?.[10] < 16, '20 вкладок: медиана отклика < 16 мс', many && `медиана ${many[10].toFixed(1)}, худший ${many[19].toFixed(1)} мс`)
+await ui.evaluate(`[...document.querySelectorAll('.tab')].map((t) => Number(t.dataset.sortId))
+  .filter((id) => id !== ${firstId} && id !== ${newId})
+  .forEach((id) => window.encryptIpc.send(JSON.stringify({ type: 'CloseTab', id })))`)
+check(!!(await waitFor(async () => (await uiTabs())?.length === 2)), 'лишние вкладки закрыты')
+
 await ui.evaluate(`window.encryptIpc.send(JSON.stringify({ type: 'CloseTab', id: ${newId} }))`)
 const closed = await waitFor(async () => (await uiTabs())?.length === 1 && !(await newTabPages()).length)
 check(!!closed, 'CloseTab закрывает вкладку и её браузер', JSON.stringify(await uiTabs()))
