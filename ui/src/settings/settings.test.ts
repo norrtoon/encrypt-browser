@@ -54,7 +54,7 @@ describe('разделы и поиск', () => {
 
   test('недоступное не показывается и не ищется, пустых разделов нет', () => {
     const now = availableSections(none)
-    expect(now.map((s) => s.id)).toEqual(['search', 'appearance', 'newtab', 'reset'])
+    expect(now.map((s) => s.id)).toEqual(['search', 'appearance', 'newtab'])
     expect(now.every((s) => s.items.length > 0)).toBe(true)
     expect(items('вертикальные', none)).toEqual([])
     expect(items('прозрачность', none)).toEqual([])
@@ -70,8 +70,15 @@ describe('разделы и поиск', () => {
     expect(items('ема')).toEqual([])
   })
 
+  test('сброс стоит последним во внешнем виде и находится по слову «сброс»', () => {
+    for (const f of [all, none]) {
+      expect(availableSections(f).find((s) => s.id === 'appearance')?.items.at(-1)?.id).toBe('reset')
+      for (const q of ['сброс', 'Сбросить', 'сброс настроек']) expect(items(q, f)).toEqual(['reset'])
+    }
+  })
+
   test('название раздела находит всё в нём, пустой запрос — всё', () => {
-    expect(items('внешний вид')).toEqual(['mode', 'palette', 'siteTint', 'transparency'])
+    expect(items('внешний вид')).toEqual(['mode', 'palette', 'siteTint', 'transparency', 'reset'])
     expect(items('  ')).toHaveLength(10)
   })
 })

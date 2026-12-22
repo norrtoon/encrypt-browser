@@ -5,7 +5,7 @@
  */
 import type { Features } from './types'
 
-export type SectionId = 'search' | 'appearance' | 'tabs' | 'newtab' | 'reset'
+export type SectionId = 'search' | 'appearance' | 'tabs' | 'newtab'
 export type ItemId =
   | 'engine'
   | 'customEngines'
@@ -49,6 +49,8 @@ const SECTIONS: readonly Section[] = [
       { id: 'palette', title: 'Цвет', keywords: 'палитра акцент тема фиолетовая изумрудная синяя янтарная розовая свой оформление' },
       { id: 'siteTint', title: 'Окраска под сайт', keywords: 'цвет панели сайта тема' },
       { id: 'transparency', title: 'Прозрачность', keywords: 'стекло полупрозрачность размытие панели', needs: 'transparency' },
+      // Касается всех разделов, отдельного раздела ради одной кнопки нет.
+      { id: 'reset', title: 'Вернуть настройки по умолчанию', keywords: 'сброс сбросить все настроек начальные восстановить' },
     ],
   },
   {
@@ -65,11 +67,6 @@ const SECTIONS: readonly Section[] = [
       { id: 'wallpaper', title: 'Обои', keywords: 'фон картинка сияние сумерки дымка стартовая страница' },
       { id: 'showSites', title: 'Частые сайты', keywords: 'плитки закладки быстрый доступ стартовая страница' },
     ],
-  },
-  {
-    id: 'reset',
-    title: 'Сброс',
-    items: [{ id: 'reset', title: 'Вернуть настройки по умолчанию', keywords: 'сбросить начальные восстановить' }],
   },
 ]
 
