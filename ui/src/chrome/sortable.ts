@@ -22,21 +22,56 @@ export interface SortableOptions {
 
 const THRESHOLD = 4
 
+/** Место элемента вдоль оси списка. */
+export interface Span {
+  start: number
+  size: number
+}
+
+/**
+ * Куда попадёт элемент `index`, если сдвинуть его на `moved` px: сдвиг в пределах списка
+ * и новое место. `spans` — места элементов до перетаскивания, по порядку.
+ */
+export function dragTo(spans: readonly Span[], index: number, moved: number): { delta: number; target: number } {
+  const self = spans[index]
+  const last = spans[spans.length - 1]
+  // Не даём утащить за пределы списка.
+  const min = spans[0].start - self.start
+  const max = last.start + last.size - (self.start + self.size)
+  const delta = Math.min(max, Math.max(min, moved))
+  // Сосед уступает место, когда ведущий край элемента перешёл его центр. По центру самого
+  // элемента считать нельзя: у края списка он лишь сравнивается с центром последнего соседа.
+  const center = (i: number) => spans[i].start + spans[i].size / 2
+  let target = index
+  if (delta > 0) {
+    while (target < spans.length - 1 && self.start + self.size + delta > center(target + 1)) target++
+  } else {
+    while (target > 0 && self.start + delta < center(target - 1)) target--
+  }
+  return { delta, target }
+}
+
 export const sortable: Action<HTMLElement, SortableOptions> = (node, initial) => {
   let opts = initial
   let start: { x: number; y: number; pointerId: number; item: HTMLElement } | null = null
   let drag: {
     el: HTMLElement
     items: HTMLElement[]
-    rects: DOMRect[]
+    spans: Span[]
+    /** Где был сам список: при прокрутке он уезжает вместе с местами из spans. */
+    origin: number
     index: number
     target: number
   } | null = null
   let suppressClick = false
+  /** Последнее положение указателя вдоль оси: нужно, когда список прокрутили, не двигая мышь. */
+  let pointer = 0
 
   const pos = (e: PointerEvent) => (opts.axis === 'x' ? e.clientX : e.clientY)
-  const startOf = (r: DOMRect) => (opts.axis === 'x' ? r.left : r.top)
-  const sizeOf = (r: DOMRect) => (opts.axis === 'x' ? r.width : r.height)
+  const spanOf = (el: Element): Span => {
+    const r = el.getBoundingClientRect()
+    return opts.axis === 'x' ? { start: r.left, size: r.width } : { start: r.top, size: r.height }
+  }
   const translate = (v: number) => (opts.axis === 'x' ? `translateX(${v}px)` : `translateY(${v}px)`)
 
   /** Элементы этого списка (вложенные sortable-списки не трогаем). */
@@ -61,10 +96,11 @@ export const sortable: Action<HTMLElement, SortableOptions> = (node, initial) =>
   function begin(item: HTMLElement) {
     const items = ownItems()
     const index = items.indexOf(item)
-    drag = { el: item, items, rects: items.map((el) => el.getBoundingClientRect()), index, target: index }
+    drag = { el: item, items, spans: items.map(spanOf), origin: spanOf(node).start, index, target: index }
     node.classList.add('sorting')
     item.classList.add('dragging')
     window.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', follow, true)
   }
 
   function onPointerMove(e: PointerEvent) {
@@ -75,26 +111,23 @@ export const sortable: Action<HTMLElement, SortableOptions> = (node, initial) =>
       if (!ownItems().includes(start.item)) return reset()
       begin(start.item)
     }
-    const d = drag!
-    const first = d.rects[0]
-    const last = d.rects[d.rects.length - 1]
-    const self = d.rects[d.index]
-    // Не даём утащить за пределы списка.
-    const min = startOf(first) - startOf(self)
-    const max = startOf(last) + sizeOf(last) - (startOf(self) + sizeOf(self))
-    const delta = Math.min(max, Math.max(min, pos(e) - (opts.axis === 'x' ? start.x : start.y)))
-    d.el.style.transform = translate(delta)
+    pointer = pos(e)
+    follow()
+  }
 
-    const center = startOf(self) + sizeOf(self) / 2 + delta
-    let target = 0
-    d.rects.forEach((r, i) => {
-      if (i !== d.index && startOf(r) + sizeOf(r) / 2 < center) target++
-    })
+  /** Ставит элемент под указатель и раздвигает соседей. */
+  function follow() {
+    if (!start || !drag) return
+    const d = drag
+    const scrolled = d.origin - spanOf(node).start
+    const { delta, target } = dragTo(d.spans, d.index, pointer - (opts.axis === 'x' ? start.x : start.y) + scrolled)
+    d.el.style.transform = translate(delta)
     if (target === d.target) return
     d.target = target
     // Соседи между старым и новым местом сдвигаются на размер перетаскиваемого (с учётом зазора).
-    const gap = d.rects.length > 1 ? startOf(d.rects[1]) - (startOf(d.rects[0]) + sizeOf(d.rects[0])) : 0
-    const step = sizeOf(self) + gap
+    const [a, b] = d.spans
+    const gap = b ? b.start - (a.start + a.size) : 0
+    const step = d.spans[d.index].size + gap
     d.items.forEach((el, i) => {
       if (i === d.index) return
       let shift = 0
@@ -149,6 +182,7 @@ export const sortable: Action<HTMLElement, SortableOptions> = (node, initial) =>
     window.removeEventListener('pointerup', onPointerUp)
     window.removeEventListener('pointercancel', cancel)
     window.removeEventListener('keydown', onKey)
+    window.removeEventListener('scroll', follow, true)
     if (drag) {
       drag.el.classList.remove('dragging')
       node.classList.remove('sorting')
