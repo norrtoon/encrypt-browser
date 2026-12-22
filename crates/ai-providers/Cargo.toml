@@ -3,12 +3,30 @@ name = "encrypt-ai-providers"
 description = "Провайдеры моделей: Anthropic, OpenAI, OpenAI-совместимые"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# SDK Anthropic требует Rust 1.94.1; остальному workspace хватает прежней версии.
+rust-version = "1.94.1"
 license.workspace = true
 publish = false
 
 [dependencies]
 encrypt-core.workspace = true
+
+# Официальный SDK Anthropic. Версию указываем явно: 0.0.x в crates.io — чужой пакет.
+# `rustls` берёт aws-lc-rs, который уже есть в сборке (загрузка CEF), и системные сертификаты.
+anthropic = { version = "0.4", default-features = false, features = [
+    "reqwest-0_13",
+    "rustls",
+] }
+# Для OpenAI и совместимых серверов: тот же HTTP-клиент, что внутри SDK.
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+http = "1"
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1.40", features = ["time"] }
+url = "2.5"
+
+[dev-dependencies]
+tokio = { version = "1.40", features = ["io-util", "macros", "net", "rt"] }
 
 [lints]
 workspace = true
