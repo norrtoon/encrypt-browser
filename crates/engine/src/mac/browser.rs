@@ -1451,7 +1451,7 @@ wrap_client! {
         }
 
         fn request_handler(&self) -> Option<RequestHandler> {
-            Some(SiteRequestHandler::new())
+            Some(SiteRequestHandler::new(self.tab))
         }
 
         fn input_handler(&self) -> Option<InputHandler> {
@@ -1772,9 +1772,35 @@ wrap_string_visitor! {
 }
 
 wrap_request_handler! {
-    struct SiteRequestHandler;
+    struct SiteRequestHandler {
+        tab: u64,
+    }
 
     impl RequestHandler {
+        // Cmd+клик и средняя кнопка по ссылке. В Alloy они приходят сюда, а не в
+        // `on_before_popup`; по умолчанию CEF открыл бы ссылку в той же вкладке.
+        fn on_open_urlfrom_tab(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            target_url: Option<&CefString>,
+            target_disposition: WindowOpenDisposition,
+            _user_gesture: i32,
+        ) -> i32 {
+            let background = target_disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB;
+            let as_tab = background
+                || target_disposition == WindowOpenDisposition::NEW_FOREGROUND_TAB
+                || target_disposition == WindowOpenDisposition::NEW_WINDOW;
+            if !as_tab {
+                return 0;
+            }
+            let url = target_url.map(CefString::to_string).unwrap_or_default();
+            if is_web_url(&url) {
+                open_tab(Some(&url), tab_id(self.tab), Insert::AfterOpener, !background);
+            }
+            1
+        }
+
         fn on_before_browse(
             &self,
             _browser: Option<&mut Browser>,
