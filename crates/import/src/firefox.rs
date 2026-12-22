@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::error::{ImportError, Result};
 use crate::model::{
     BookmarkKind, ImportedBookmark, ImportedBookmarks, ImportedHistoryEntry, ImportedProfileData,
-    ImportedSession, ImportedTab, ImportedWindow,
+    ImportedSession, ImportedTab, ImportedWindow, SessionProblem,
 };
 use crate::sqlite::{SqliteCopy, clamp_count};
 use crate::time::from_unix_micros;
@@ -284,36 +284,60 @@ fn current_entry(tab: &Value) -> Option<(String, String)> {
     Some((url.to_owned(), title.to_owned()))
 }
 
-/// Самый свежий файл сессии в папке профиля: `sessionstore-backups/recovery.jsonlz4`
-/// (пишется, пока Firefox работает) или `sessionstore.jsonlz4` (при выходе).
+/// Файлы сессии относительно папки профиля. Порядок решает, если время
+/// изменения совпало.
+const SESSION_FILES: [&str; 4] = [
+    // Пишется, пока Firefox работает, и его прошлая версия.
+    "sessionstore-backups/recovery.jsonlz4",
+    "sessionstore-backups/recovery.baklz4",
+    // Пишется при выходе.
+    "sessionstore.jsonlz4",
+    // Предыдущая сессия.
+    "sessionstore-backups/previous.jsonlz4",
+];
+
+/// Имеющиеся файлы сессии, новые первыми.
+fn session_files(profile_dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<(SystemTime, PathBuf)> = SESSION_FILES
+        .iter()
+        .filter_map(|name| {
+            let path = profile_dir.join(name);
+            let meta = fs::metadata(&path).ok().filter(fs::Metadata::is_file)?;
+            Some((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), path))
+        })
+        .collect();
+    files.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
+    files.into_iter().map(|(_, path)| path).collect()
+}
+
+/// Самый свежий файл сессии в папке профиля.
 pub fn find_session_file(profile_dir: &Path) -> Option<PathBuf> {
-    let candidates = [
-        profile_dir
-            .join("sessionstore-backups")
-            .join("recovery.jsonlz4"),
-        profile_dir.join("sessionstore.jsonlz4"),
-    ];
-    let mut best: Option<(SystemTime, PathBuf)> = None;
-    for path in candidates {
-        let Ok(meta) = fs::metadata(&path) else {
-            continue;
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-        if best.as_ref().is_none_or(|(t, _)| modified > *t) {
-            best = Some((modified, path));
+    session_files(profile_dir).into_iter().next()
+}
+
+/// Открытые вкладки из самого свежего пригодного файла сессии.
+///
+/// Повреждённый файл пропускается в пользу следующего; если непригодны все,
+/// возвращается ошибка самого свежего. `None` — файлов сессий нет.
+pub fn read_latest_session(profile_dir: &Path) -> Result<Option<ImportedSession>> {
+    let mut newest_error = None;
+    for path in session_files(profile_dir) {
+        match read_session(&path) {
+            Ok(session) => return Ok(Some(session)),
+            Err(e) => {
+                newest_error.get_or_insert(e);
+            }
         }
     }
-    best.map(|(_, p)| p)
+    newest_error.map_or(Ok(None), Err)
 }
 
 // ---------- Профиль ----------
 
 /// Всё, что поддерживается, из папки профиля Firefox.
 ///
-/// Отсутствующие файлы дают пустые данные, повреждённые — ошибку.
+/// Отсутствующие файлы дают пустые данные, повреждённая база — ошибку.
+/// Ошибка вкладок импорт не отменяет: она попадает в `session_problem`.
 pub fn import_profile(dir: &Path) -> Result<ImportedProfileData> {
     let places = dir.join("places.sqlite");
     let (bookmarks, history) = if places.is_file() {
@@ -321,13 +345,14 @@ pub fn import_profile(dir: &Path) -> Result<ImportedProfileData> {
     } else {
         (ImportedBookmarks::default(), Vec::new())
     };
-    let session = find_session_file(dir)
-        .map(|p| read_session(&p))
-        .transpose()?;
+    let (session, session_problem) = match read_latest_session(dir) {
+        Ok(session) => (session, None),
+        Err(e) => (None, Some(SessionProblem::Unreadable(e.to_string()))),
+    };
     Ok(ImportedProfileData {
         bookmarks,
         history,
         session,
-        session_problem: None,
+        session_problem,
     })
 }

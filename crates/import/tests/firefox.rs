@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use common::*;
 use encrypt_import::firefox;
-use encrypt_import::{BookmarkKind, ImportError, ImportedBookmark};
+use encrypt_import::{BookmarkKind, ImportError, ImportedBookmark, SessionProblem};
 use rusqlite::Connection;
 
 fn url_of(b: &ImportedBookmark) -> Option<&str> {
@@ -359,9 +359,58 @@ fn import_full_profile() -> TestResult {
 }
 
 #[test]
-fn import_profile_with_corrupt_session_is_error() -> TestResult {
+fn corrupt_session_does_not_cancel_bookmarks_and_history() -> TestResult {
     let dir = tempfile::tempdir()?;
+    sample_places(&dir.path().join("places.sqlite"))?;
     write(&dir.path().join("sessionstore.jsonlz4"), b"garbage")?;
-    assert!(firefox::import_profile(dir.path()).is_err());
+    let data = firefox::import_profile(dir.path())?;
+    assert_eq!(data.bookmarks.url_count(), 6);
+    assert_eq!(data.history.len(), 2);
+    assert_eq!(data.session, None);
+    assert!(
+        matches!(data.session_problem, Some(SessionProblem::Unreadable(ref m)) if m.contains("sessionstore.jsonlz4")),
+        "{:?}",
+        data.session_problem
+    );
+    Ok(())
+}
+
+#[test]
+fn corrupt_session_falls_back_to_next_file() -> TestResult {
+    let good = mozlz4(sample_session_json().to_string().as_bytes());
+    let at = |secs| SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
+    // Свежий файл повреждён, рядом лежит любой из запасных.
+    for spare in [
+        "sessionstore.jsonlz4",
+        "sessionstore-backups/recovery.baklz4",
+        "sessionstore-backups/previous.jsonlz4",
+    ] {
+        let dir = tempfile::tempdir()?;
+        let newest = dir.path().join("sessionstore-backups/recovery.jsonlz4");
+        write(&newest, &good[..good.len() / 2])?;
+        fs::File::options()
+            .write(true)
+            .open(&newest)?
+            .set_modified(at(2_000_000))?;
+        let spare = dir.path().join(spare);
+        write(&spare, &good)?;
+        fs::File::options()
+            .write(true)
+            .open(&spare)?
+            .set_modified(at(1_000_000))?;
+
+        let data = firefox::import_profile(dir.path())?;
+        assert_eq!(data.session.map(|s| s.tab_count()), Some(3), "{spare:?}");
+        assert_eq!(data.session_problem, None);
+
+        // Повреждены оба: причина от самого свежего.
+        write(&spare, b"garbage")?;
+        fs::File::options()
+            .write(true)
+            .open(&spare)?
+            .set_modified(at(1_000_000))?;
+        let err = firefox::read_latest_session(dir.path()).expect_err("both corrupt");
+        assert_eq!(err.path(), newest);
+    }
     Ok(())
 }
