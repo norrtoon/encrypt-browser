@@ -1,10 +1,14 @@
-//! Renderer-процесс: мост `window.encryptIpc.send(json)` для страницы интерфейса.
+//! Renderer-процесс: мост `window.encryptIpc.send(json)` для страницы интерфейса и
+//! `window.encryptSettings.send(json)` для страницы настроек.
 //!
-//! Мост появляется только в главном фрейме страницы `encrypt://ui/…`. Страницы сайтов
-//! его не получают. Даже если сайт как-то пошлёт такое же process message, главный
-//! процесс его отбросит: см. `UiClient::on_process_message_received` в browser.rs.
+//! Мост появляется только в главном фрейме страницы `encrypt://ui/…` или
+//! `encrypt://settings/…`, у каждой свой. Страницы сайтов и новой вкладки его не получают.
+//! Даже если сайт как-то пошлёт такое же process message, главный процесс его отбросит: см.
+//! `on_process_message_received` у `UiClient` и `SettingsClient`.
 
 use cef::*;
+use encrypt_core::is_settings_url;
+use encrypt_ipc::settings::{SETTINGS_BRIDGE, SETTINGS_MESSAGE};
 use encrypt_ipc::{COMMAND_MESSAGE, JS_BRIDGE};
 
 use super::scheme;
@@ -64,13 +68,17 @@ wrap_render_process_handler! {
                 return;
             }
             let url = CefString::from(&frame.url()).to_string();
-            if !is_ui_url(&url, self.dev_origin.as_deref()) {
+            let (name, message) = if is_ui_url(&url, self.dev_origin.as_deref()) {
+                (JS_BRIDGE, COMMAND_MESSAGE)
+            } else if is_settings_url(&url) {
+                (SETTINGS_BRIDGE, SETTINGS_MESSAGE)
+            } else {
                 return;
-            }
+            };
             let Some(global) = context.global() else {
                 return;
             };
-            let mut handler = SendHandler::new();
+            let mut handler = SendHandler::new(message);
             let (Some(mut send), Some(mut bridge)) = (
                 v8_value_create_function(Some(&CefString::from("send")), Some(&mut handler)),
                 v8_value_create_object(None, None),
@@ -78,13 +86,15 @@ wrap_render_process_handler! {
                 return;
             };
             bridge.set_value_bykey(Some(&CefString::from("send")), Some(&mut send), locked());
-            global.set_value_bykey(Some(&CefString::from(JS_BRIDGE)), Some(&mut bridge), locked());
+            global.set_value_bykey(Some(&CefString::from(name)), Some(&mut bridge), locked());
         }
     }
 }
 
 wrap_v8_handler! {
-    struct SendHandler;
+    struct SendHandler {
+        message: &'static str,
+    }
 
     impl V8Handler {
         fn execute(
@@ -102,12 +112,12 @@ wrap_v8_handler! {
                 .map(|value| CefString::from(&value.string_value()).to_string());
             let Some(json) = json else {
                 if let Some(exception) = exception {
-                    *exception = CefString::from("encryptIpc.send(json: string)");
+                    *exception = CefString::from("send(json: string)");
                 }
                 return 1;
             };
             let frame = v8_context_get_current_context().and_then(|context| context.frame());
-            let message = process_message_create(Some(&CefString::from(COMMAND_MESSAGE)));
+            let message = process_message_create(Some(&CefString::from(self.message)));
             if let (Some(frame), Some(mut message)) = (frame, message) {
                 if let Some(args) = message.argument_list() {
                     args.set_string(0, Some(&CefString::from(json.as_str())));

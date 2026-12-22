@@ -1,10 +1,11 @@
 import { mount } from 'svelte'
 import './theme/theme.css'
+import { themeFromQuery } from './theme/query'
 import { initTheme } from './theme/theme'
 import App from './App.svelte'
 
-// Тема применяется до монтирования, чтобы первый кадр был в нужных цветах.
-initTheme()
+// Тема приходит в адресе и применяется до монтирования: первый кадр сразу в нужных цветах.
+initTheme(themeFromQuery(location.search))
 
 const target = document.getElementById('app')
 if (!target) throw new Error('#app not found')

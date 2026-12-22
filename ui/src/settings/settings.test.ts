@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'
 import { DEFAULT_THEME } from '../theme/theme'
+import { createBridge, type SettingsCommand } from './bridge'
 import { engineHost, ERROR_TEXT, errorText, exampleUrl, validateEngine, validateTemplate } from './engineTemplate'
 import { availableSections, searchSections } from './sections'
 import { DEFAULTS, isDefault, type Features } from './types'
@@ -94,5 +95,28 @@ describe('значения по умолчанию', () => {
     const own = { id: 'x', name: 'x', template: 'https://a.example/%s' }
     expect(isDefault({ ...DEFAULTS, customEngines: [own] })).toBe(true)
     expect(isDefault({ ...DEFAULTS, customEngines: [], engine: 'x' })).toBe(false)
+  })
+})
+
+describe('мост к ядру', () => {
+  test('уходят только изменённые настройки, которые хранит ядро', () => {
+    const sent: SettingsCommand[] = []
+    const { actions } = createBridge((command) => sent.push(command))
+    actions.onchange({ palette: 'rose', customAccent: null })
+    actions.onchange({ transparency: false })
+    actions.onpreview({ customAccent: '#22c55e' })
+    expect(sent).toEqual([
+      { type: 'Change', patch: { palette: 'rose', customAccent: null } },
+      { type: 'PreviewAccent', color: '#22c55e' },
+    ])
+  })
+
+  test('ответы на сохранение поисковика не путаются', async () => {
+    const { actions, receive } = createBridge(() => {})
+    const draft = { id: null, name: 'A', template: 'https://a.example/?q=%s' }
+    const [first, second] = [actions.onsaveengine(draft), actions.onsaveengine(draft)]
+    receive({ type: 'EngineSaved', request: 2, error: 'ошибка' })
+    receive({ type: 'EngineSaved', request: 1, error: null })
+    expect(await Promise.all([first, second])).toEqual([null, 'ошибка'])
   })
 })

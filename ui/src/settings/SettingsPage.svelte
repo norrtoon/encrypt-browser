@@ -58,7 +58,7 @@
   let file = $state<HTMLInputElement>()
   let main: HTMLElement
 
-  function open(id: SectionId) {
+  export function open(id: SectionId) {
     picked = id
     query = ''
     resetDone = false

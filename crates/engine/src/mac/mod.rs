@@ -12,8 +12,6 @@ mod scheme;
 use cef::{args::Args, library_loader::LibraryLoader, *};
 use objc2::MainThreadMarker;
 
-pub use browser::set_search_engine;
-
 use crate::{Config, Error};
 
 /// Код `cef_get_exit_code`, когда запуск передан уже работающей копии.
@@ -102,7 +100,8 @@ pub fn run(config: Config) -> Result<(), Error> {
             reopen_closed: Box::new(browser::reopen_closed),
             can_reopen_closed: Box::new(browser::can_reopen_closed),
             focus_address_bar: Box::new(browser::focus_location),
-            search_engines: browser::search_engine_names(),
+            open_settings: Box::new(browser::open_settings),
+            search_engines: Box::new(browser::search_engine_names),
             selected_search_engine: Box::new(browser::selected_search_engine),
             select_search_engine: Box::new(browser::select_search_engine),
             close_tab: Box::new(browser::close_active_tab),

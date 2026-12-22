@@ -3,7 +3,9 @@
 //!
 //! - `encrypt://ui/…` — интерфейс браузера (служебная вьюшка, с мостом IPC);
 //! - `encrypt://newtab/` — страница новой вкладки (`dist/newtab.html`, вкладка сайта, без
-//!   моста), её ресурсы — `encrypt://newtab/assets/…` из общей `dist/assets/`.
+//!   моста), её ресурсы — `encrypt://newtab/assets/…` из общей `dist/assets/`;
+//! - `encrypt://settings/` — страница настроек (`dist/settings.html`, вкладка со своим
+//!   мостом), ресурсы — так же из `assets/`.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -24,6 +26,16 @@ const NEW_TAB_CSP: &str = "default-src 'self'; script-src 'self'; \
      connect-src 'none'; object-src 'none'; base-uri 'none'; form-action https:; \
      frame-ancestors 'none'";
 
+/// Политика страницы настроек: только свои ресурсы, никакой сети.
+const SETTINGS_CSP: &str = "default-src 'self'; script-src 'self'; \
+     style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; \
+     connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; \
+     frame-src 'none'; frame-ancestors 'none'";
+
+/// Хост страницы настроек: `encrypt://settings/`.
+const SETTINGS_HOST: &str = "settings";
+const SETTINGS_ORIGIN: &str = "encrypt://settings";
+
 /// Хост страницы новой вкладки: `encrypt://newtab/`.
 const NEW_TAB_HOST: &str = "newtab";
 const NEW_TAB_ORIGIN: &str = "encrypt://newtab";
@@ -41,6 +53,7 @@ background:Canvas;color:GrayText;font:15px -apple-system,system-ui,sans-serif}</
 enum Site {
     Ui,
     NewTab,
+    Settings,
 }
 
 /// Регистрирует схему. Вызывается из `App::on_register_custom_schemes` во всех процессах.
@@ -64,7 +77,11 @@ pub fn register(registrar: Option<&mut SchemeRegistrar>) {
 /// Подключает обработчики схемы. Вызывать в главном процессе после `cef::initialize`.
 pub fn install_handlers(ui_dir: PathBuf) {
     let ui_dir = Arc::new(ui_dir);
-    for (host, site) in [(UI_HOST, Site::Ui), (NEW_TAB_HOST, Site::NewTab)] {
+    for (host, site) in [
+        (UI_HOST, Site::Ui),
+        (NEW_TAB_HOST, Site::NewTab),
+        (SETTINGS_HOST, Site::Settings),
+    ] {
         let mut factory = UiSchemeFactory::new(ui_dir.clone(), site);
         register_scheme_handler_factory(
             Some(&CefString::from(UI_SCHEME)),
@@ -85,15 +102,23 @@ fn resolve(ui_dir: &Path, url: &str) -> Option<PathBuf> {
     resolve_in(ui_dir, url, UI_ORIGIN, "index.html")
 }
 
-/// Путь файла для `encrypt://newtab/<path>`: корень и `index.html` — `newtab.html`,
-/// остальное — только общие ресурсы `assets/`.
 fn resolve_new_tab(ui_dir: &Path, url: &str) -> Option<PathBuf> {
-    let path = resolve_in(ui_dir, url, NEW_TAB_ORIGIN, "newtab.html")?;
+    resolve_page(ui_dir, url, NEW_TAB_ORIGIN, "newtab.html")
+}
+
+fn resolve_settings(ui_dir: &Path, url: &str) -> Option<PathBuf> {
+    resolve_page(ui_dir, url, SETTINGS_ORIGIN, "settings.html")
+}
+
+/// Путь файла для `<origin>/<path>`: корень и `index.html` — страница `page`, остальное —
+/// только общие ресурсы `assets/`.
+fn resolve_page(ui_dir: &Path, url: &str, origin: &str, page: &str) -> Option<PathBuf> {
+    let path = resolve_in(ui_dir, url, origin, page)?;
     let relative = path.strip_prefix(ui_dir).ok()?;
     if relative == Path::new("index.html") {
-        return Some(ui_dir.join("newtab.html"));
+        return Some(ui_dir.join(page));
     }
-    (relative == Path::new("newtab.html") || relative.starts_with("assets")).then_some(path)
+    (relative == Path::new(page) || relative.starts_with("assets")).then_some(path)
 }
 
 fn resolve_in(ui_dir: &Path, url: &str, origin: &str, index: &str) -> Option<PathBuf> {
@@ -146,6 +171,7 @@ wrap_scheme_handler_factory! {
             let (file, csp) = match self.site {
                 Site::Ui => (resolve(&self.ui_dir, &url), CSP),
                 Site::NewTab => (resolve_new_tab(&self.ui_dir, &url), NEW_TAB_CSP),
+                Site::Settings => (resolve_settings(&self.ui_dir, &url), SETTINGS_CSP),
             };
             let (status, mime, body) = match file.as_deref().map(|p| (p, std::fs::read(p))) {
                 Some((path, Ok(body))) => (200, mime_type(path), body),
@@ -285,6 +311,26 @@ mod tests {
         ] {
             assert_eq!(resolve_new_tab(dir, url), None, "{url}");
         }
+    }
+
+    #[test]
+    fn resolves_settings_paths() {
+        let dir = Path::new("/ui");
+        let page = Some(dir.join("settings.html"));
+        assert_eq!(resolve_settings(dir, "encrypt://settings/?mode=dark"), page);
+        assert_eq!(
+            resolve_settings(dir, "encrypt://settings/assets/a.js"),
+            Some(dir.join("assets/a.js"))
+        );
+        for url in [
+            "encrypt://settings/newtab.html",
+            "encrypt://settings/../index.html",
+            "encrypt://newtab/settings.html",
+            "encrypt://settingsx/",
+        ] {
+            assert_eq!(resolve_settings(dir, url), None, "{url}");
+        }
+        assert_eq!(resolve_new_tab(dir, "encrypt://newtab/settings.html"), None);
     }
 
     #[test]

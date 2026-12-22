@@ -5,15 +5,18 @@
   import BrowserChrome from './chrome/BrowserChrome.svelte'
   import { onEvent } from './chrome/ipc'
   import { actions, browser } from './chrome/tabs.svelte'
+  import { setTheme } from './theme/theme'
 
   let chrome: ReturnType<typeof BrowserChrome> | undefined = $state()
 
-  // Ядро просит фокус в адресной строке (Cmd+T, Cmd+L) или не приняло введённый адрес.
+  // Ядро просит фокус в адресной строке (Cmd+T, Cmd+L), не приняло введённый адрес или
+  // сообщает новую тему из настроек.
   $effect(() =>
     onEvent((event) => {
       if (event.type === 'FocusAddressBar') chrome?.focusAddress(event.select)
       else if (event.type === 'AddressUnsupported') chrome?.rejectAddress()
       else if (event.type === 'TabDropped') chrome?.placeTab(String(event.id), event.x)
+      else if (event.type === 'ThemeChanged') setTheme(event.theme)
     }),
   )
 </script>

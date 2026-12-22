@@ -2,6 +2,7 @@
 //! renderer решает, давать ли странице мост `window.encryptIpc`, а главный процесс —
 //! принимать ли от неё команду (SPEC §3).
 
+use encrypt_core::has_origin;
 use encrypt_ipc::UI_ORIGIN;
 
 /// Ключ командной строки helper-процессов с origin dev-сервера Vite. Учитывается только
@@ -18,12 +19,6 @@ pub fn is_ui_url(url: &str, dev_origin: Option<&str>) -> bool {
         Some(origin) if cfg!(debug_assertions) && !origin.is_empty() => has_origin(url, origin),
         _ => false,
     }
-}
-
-/// `url` начинается ровно с `origin` и дальше идёт путь, запрос или фрагмент.
-fn has_origin(url: &str, origin: &str) -> bool {
-    url.strip_prefix(origin)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
 }
 
 /// Origin (`scheme://host[:port]`) из адреса dev-сервера, например

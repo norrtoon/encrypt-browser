@@ -1,40 +1,48 @@
 /**
- * Настройки страницы новой вкладки. У страницы нет моста к ядру, поэтому
- * они живут в localStorage этой страницы (origin encrypt://newtab). Поисковика здесь
- * нет: он общий для браузера и приходит в адресе страницы (engines.ts).
+ * Настройки страницы новой вкладки. Моста к ядру у неё нет:
+ * - поисковик, тема, обои и показ сайтов хранит ядро и передаёт в адресе страницы;
+ *   меняются они в настройках браузера;
+ * - набор сайтов хранит сама страница, в localStorage (origin encrypt://newtab).
  * Всё прочитанное проверяется: повреждённые данные заменяются значениями по умолчанию.
  */
 import { isHex } from '../theme/color'
-import { PALETTES, type PaletteId } from '../theme/palette'
-import type { ThemeSettings } from '../theme/theme'
 import { resolveInput } from './input'
 import { DEFAULT_SITES, MAX_SITES, type Site } from './sites'
 
 export type WallpaperId = 'none' | 'aurora' | 'dusk' | 'mist' | 'custom'
-export const WALLPAPERS: readonly { id: Exclude<WallpaperId, 'custom'>; name: string }[] = [
-  { id: 'none', name: 'Без обоев' },
-  { id: 'aurora', name: 'Сияние' },
-  { id: 'dusk', name: 'Сумерки' },
-  { id: 'mist', name: 'Дымка' },
-]
 
-export interface NewTabSettings {
-  showSites: boolean
-  sites: Site[]
+/** Вид страницы: хранит ядро (`NewTabSettings`, crates/core/src/new_tab.rs). */
+export interface NewTabView {
   wallpaper: WallpaperId
+  showSites: boolean
+}
+
+export const DEFAULT_VIEW: Readonly<NewTabView> = { wallpaper: 'aurora', showSites: true }
+
+export interface StoredSettings {
+  sites: Site[]
+  /** Вид, который страница до 1.5 хранила сама. null — не хранила. */
+  view: NewTabView | null
 }
 
 export const STORAGE_KEY = 'encrypt.newtab.v1'
 
-export function defaultSettings(): NewTabSettings {
-  return {
-    showSites: true,
-    sites: DEFAULT_SITES.map((s) => ({ ...s })),
-    wallpaper: 'aurora',
-  }
+const WALLPAPER_IDS = new Set<string>(['none', 'aurora', 'dusk', 'mist', 'custom'])
+
+/** Вид из адреса страницы: `?wallpaper=dusk&sites=0`. null — ядро его не знает. */
+export function viewFromQuery(search: string): NewTabView | null {
+  const params = new URLSearchParams(search)
+  const wallpaper = params.get('wallpaper') ?? ''
+  const sites = params.get('sites')
+  if (!WALLPAPER_IDS.has(wallpaper) || (sites !== '0' && sites !== '1')) return null
+  return { wallpaper: wallpaper as WallpaperId, showSites: sites === '1' }
 }
 
-const WALLPAPER_IDS = new Set<string>(['none', 'aurora', 'dusk', 'mist', 'custom'])
+/** Тот же адрес с видом: так страница один раз сообщает ядру прежний выбор. */
+export function withView(search: string, view: NewTabView): string {
+  const params = `wallpaper=${view.wallpaper}&sites=${view.showSites ? 1 : 0}`
+  return search.length > 1 ? `${search}&${params}` : `?${params}`
+}
 
 function validSite(value: unknown): value is Site {
   if (!value || typeof value !== 'object') return false
@@ -48,9 +56,9 @@ function validSite(value: unknown): value is Site {
   )
 }
 
-/** Разбирает сохранённые настройки; всё неизвестное или повреждённое — по умолчанию. */
-export function parseSettings(raw: string | null): NewTabSettings {
-  const base = defaultSettings()
+/** Разбирает сохранённое; всё неизвестное или повреждённое — по умолчанию. */
+export function parseSettings(raw: string | null): StoredSettings {
+  const base: StoredSettings = { sites: DEFAULT_SITES.map((s) => ({ ...s })), view: null }
   if (!raw) return base
   let data: unknown
   try {
@@ -60,42 +68,29 @@ export function parseSettings(raw: string | null): NewTabSettings {
   }
   if (!data || typeof data !== 'object') return base
   const d = data as Record<string, unknown>
+  const wallpaper = typeof d.wallpaper === 'string' && WALLPAPER_IDS.has(d.wallpaper) ? (d.wallpaper as WallpaperId) : null
+  const showSites = typeof d.showSites === 'boolean' ? d.showSites : null
   return {
-    showSites: typeof d.showSites === 'boolean' ? d.showSites : base.showSites,
     sites: Array.isArray(d.sites) ? d.sites.filter(validSite).slice(0, MAX_SITES) : base.sites,
-    wallpaper: typeof d.wallpaper === 'string' && WALLPAPER_IDS.has(d.wallpaper) ? (d.wallpaper as WallpaperId) : base.wallpaper,
+    view:
+      wallpaper === null && showSites === null
+        ? null
+        : { wallpaper: wallpaper ?? DEFAULT_VIEW.wallpaper, showSites: showSites ?? DEFAULT_VIEW.showSites },
   }
 }
 
-export function loadSettings(storage: Pick<Storage, 'getItem'> = localStorage): NewTabSettings {
+export function loadSettings(storage: Pick<Storage, 'getItem'> = localStorage): StoredSettings {
   try {
     return parseSettings(storage.getItem(STORAGE_KEY))
   } catch {
-    return defaultSettings() // localStorage недоступен
+    return parseSettings(null) // localStorage недоступен
   }
 }
 
-export function saveSettings(settings: NewTabSettings, storage: Pick<Storage, 'setItem'> = localStorage) {
+export function saveSites(sites: Site[], storage: Pick<Storage, 'setItem'> = localStorage) {
   try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(settings))
+    storage.setItem(STORAGE_KEY, JSON.stringify({ sites }))
   } catch {
-    /* переполнение или запрет — настройки просто не сохранятся */
+    /* переполнение или запрет — набор просто не сохранится */
   }
-}
-
-/**
- * Тема из адреса страницы. Моста к ядру нет, поэтому ядро может передать тему
- * параметрами: encrypt://newtab/?palette=blue&mode=dark&accent=%2322c55e
- */
-export function themeFromQuery(search: string): Partial<ThemeSettings> {
-  const params = new URLSearchParams(search)
-  const out: Partial<ThemeSettings> = {}
-  const mode = params.get('mode')
-  if (mode === 'dark' || mode === 'light' || mode === 'system') out.mode = mode
-  const palette = params.get('palette')
-  if (PALETTES.some((p) => p.id === palette)) out.palette = palette as PaletteId
-  const accent = params.get('accent')
-  if (accent && isHex(accent)) out.customAccent = accent.startsWith('#') ? accent : `#${accent}`
-  if (params.get('power') === 'saving') out.powerSaving = true
-  return out
 }

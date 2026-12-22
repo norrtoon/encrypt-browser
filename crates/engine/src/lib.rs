@@ -7,7 +7,6 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use encrypt_search::SearchEngine;
 use encrypt_storage::settings::Settings;
 
 // На других ОС движок пока заглушка и эти crates не нужны.
@@ -15,6 +14,8 @@ use encrypt_storage::settings::Settings;
 use encrypt_core as _;
 #[cfg(not(target_os = "macos"))]
 use encrypt_ipc as _;
+#[cfg(not(target_os = "macos"))]
+use encrypt_search as _;
 
 #[cfg(target_os = "macos")]
 mod mac;
@@ -34,7 +35,7 @@ pub struct Config {
     /// Адрес dev-сервера Vite для интерфейса (`npm run dev`), только для разработки.
     /// Учитывается лишь в debug-сборках; `None` — интерфейс из ресурсов `.app`.
     pub ui_dev_url: Option<String>,
-    /// Настройки профиля: выбранный поисковик.
+    /// Настройки профиля: поисковик, тема, новая вкладка.
     pub settings: Settings,
     /// Момент запуска процесса: от него считается время до окна и до загрузки страницы.
     pub started_at: Instant,
@@ -80,16 +81,6 @@ pub fn run(config: Config) -> Result<(), Error> {
         let _ = config;
         Err(Error::Unsupported)
     }
-}
-
-/// Выбирает поисковик для адресной строки и новых вкладок и сохраняет выбор. Встроенные
-/// выбираются и в системном меню; для своего поисковика экран настроек появится позже.
-/// Вызывать в главном потоке при запущенном движке.
-pub fn set_search_engine(engine: SearchEngine) {
-    #[cfg(target_os = "macos")]
-    mac::set_search_engine(engine);
-    #[cfg(not(target_os = "macos"))]
-    let _ = engine;
 }
 
 /// Точка входа helper-процессов CEF (Renderer, GPU, Plugin, Alerts).

@@ -14,15 +14,22 @@ use cef::*;
 use encrypt_core::closed::{Bounds, Closed, ClosedStack, SavedTab};
 use encrypt_core::icon_color::{self, IconColors};
 use encrypt_core::tabs::{IdGen, Insert, Tab, TabId, Window as TabStrip, WindowId};
-use encrypt_core::{NEW_TAB_URL, is_new_tab_url};
+use encrypt_core::{NEW_TAB_URL, is_new_tab_url, is_settings_url};
 use encrypt_ipc::{COMMAND_MESSAGE, Command, Event, UI_START_URL};
 use encrypt_platform::{macos, macos_hint, macos_window};
-use encrypt_search::{Destination, SearchEngine, SearchSettings, destination};
+use encrypt_search::{Destination, SearchSettings, destination};
 use encrypt_storage::settings::Settings;
 
 use super::scheme;
 use crate::Config;
 use crate::ui_url::{DEV_ORIGIN_SWITCH, is_ui_url, origin_of};
+
+mod settings;
+
+use settings::{Preferences, SettingsClient, new_tab_url};
+pub use settings::{
+    open_settings, search_engine_names, select_search_engine, selected_search_engine,
+};
 
 /// Стиль окна: Chrome style (по умолчанию в CEF). Вкладки в нём — Alloy, потому что
 /// Chrome-style вьюшка в окне может быть только одна (docs/tabs.md).
@@ -46,10 +53,6 @@ const UI_BAR_HEIGHT: i32 = TAB_STRIP_HEIGHT + 40 + 1;
 /// погаснет (длительность `FADE` в platform/src/macos_hint.rs с запасом).
 const HINT_MS: i64 = 2500;
 const HINT_FADE_MS: i64 = 300;
-
-/// Фон служебной вьюшки до загрузки интерфейса (ARGB): как `--bg` тёмной темы в
-/// ui/src/theme/theme.css, чтобы при старте не мигало белым.
-const UI_BACKGROUND: u32 = 0xFF18_181C;
 
 /// Сколько держать Esc, чтобы выйти из полноэкранного режима окна (docs/fullscreen.md).
 const ESC_HOLD_MS: i64 = 500;
@@ -168,9 +171,7 @@ struct State {
     closed: ClosedStack,
     /// Цвета значков сайтов.
     icon_colors: IconColors,
-    /// Настройки профиля и выбранный поисковик из них.
-    settings: Option<Settings>,
-    search: SearchSettings,
+    prefs: Preferences,
     ui_url: String,
     app_name: String,
     dev_origin: Option<String>,
@@ -317,18 +318,13 @@ fn active_browser(window: WindowId) -> Option<Browser> {
     state().window(window)?.active_browser()
 }
 
-/// Адрес страницы новой вкладки с выбранным поисковиком.
-fn new_tab_url() -> String {
-    format!(
-        "{NEW_TAB_URL}?{}",
-        state().search.selected().new_tab_query()
-    )
-}
-
-/// Адрес для адресной строки: на странице новой вкладки строка пустая.
+/// Адрес для адресной строки: на странице новой вкладки строка пустая, у настроек — без
+/// служебных параметров.
 fn shown_url(url: &str) -> String {
     if is_new_tab_url(url) {
         String::new()
+    } else if is_settings_url(url) {
+        "encrypt://settings".to_owned()
     } else {
         url.to_owned()
     }
@@ -516,6 +512,8 @@ fn tab_to_open(url: Option<&str>) -> Tab {
     let url = url.map_or_else(new_tab_url, str::to_owned);
     let title = if is_new_tab_url(&url) {
         "Новая вкладка".to_owned()
+    } else if is_settings_url(&url) {
+        "Настройки".to_owned()
     } else {
         String::new()
     };
@@ -530,6 +528,9 @@ fn tab_to_restore(saved: SavedTab) -> Tab {
     if is_new_tab_url(&saved.url) {
         // Поисковик мог смениться: берём нынешний адрес новой вкладки.
         return tab_to_open(None);
+    }
+    if is_settings_url(&saved.url) {
+        return tab_to_open(Some(&settings::settings_url(None)));
     }
     Tab {
         title: saved.title,
@@ -555,10 +556,22 @@ fn add_tab(window_id: WindowId, tab: Tab, at: Insert, activate: bool) {
     };
     let tab = Tab { id, ..tab };
     let muted = tab.muted;
+    // Вкладка настроек — единственная, от которой ядро принимает команды: у неё свой Client,
+    // и на сайты она не переходит. Адреса со страниц и от других программ сюда не попадают:
+    // они проходят `is_web_url`.
+    let (mut client, browser_settings) = if is_settings_url(&tab.url) {
+        let browser_settings = BrowserSettings {
+            background_color: settings::background(),
+            ..Default::default()
+        };
+        (SettingsClient::new(id.0), browser_settings)
+    } else {
+        (SiteClient::new(id.0), BrowserSettings::default())
+    };
     let Some(view) = browser_view_create(
-        Some(&mut SiteClient::new(id.0)),
+        Some(&mut client),
         Some(&CefString::from(tab.url.as_str())),
-        Some(&BrowserSettings::default()),
+        Some(&browser_settings),
         None,
         None,
         Some(&mut SiteViewDelegate::new(size)),
@@ -1236,81 +1249,6 @@ pub fn reopen_closed() {
 }
 
 // ---------------------------------------------------------------------------
-// Поисковик
-
-/// Названия поисковиков для меню.
-pub fn search_engine_names() -> Vec<String> {
-    let options = state().search.options();
-    options
-        .iter()
-        .map(|engine| engine.name().to_owned())
-        .collect()
-}
-
-/// Номер выбранного поисковика в [`search_engine_names`].
-pub fn selected_search_engine() -> Option<usize> {
-    let state = state();
-    let selected = state.search.selected();
-    state
-        .search
-        .options()
-        .iter()
-        .position(|engine| engine == selected)
-}
-
-/// Выбор в меню.
-pub fn select_search_engine(index: usize) {
-    let engine = state().search.options().get(index).cloned();
-    if let Some(engine) = engine {
-        set_search_engine(engine);
-    }
-}
-
-/// Выбирает поисковик, сохраняет выбор и передаёт его открытым новым вкладкам.
-pub fn set_search_engine(engine: SearchEngine) {
-    let pages: Vec<Browser> = {
-        let mut state = state();
-        let state = &mut *state;
-        state.search.select(engine);
-        if let Some(settings) = &mut state.settings
-            && let Err(err) = settings.set(SearchSettings::KEY, &state.search)
-        {
-            eprintln!("[encrypt] settings: cannot save search engine: {err}");
-        }
-        state
-            .windows
-            .iter()
-            .flat_map(|window| {
-                window
-                    .strip
-                    .tabs()
-                    .iter()
-                    .filter(|tab| is_new_tab_url(&tab.url))
-                    .filter_map(|tab| window.browser(tab.id))
-            })
-            .collect()
-    };
-    // Моста у страницы нет: меняем её адрес без перезагрузки, чтобы не стереть набранное.
-    // В адресе только символы `encodeURIComponent`, кавычек среди них нет. Проверка origin
-    // — на случай, если вкладка как раз ушла на сайт.
-    let url = new_tab_url();
-    let code = format!(
-        "if (location.origin === 'encrypt://newtab') {{ \
-           history.replaceState(null, '', \"{url}\"); \
-           dispatchEvent(new PopStateEvent('popstate')) }}"
-    );
-    for page in pages {
-        if let Some(frame) = page.main_frame() {
-            frame.execute_java_script(
-                Some(&CefString::from(code.as_str())),
-                Some(&CefString::from(NEW_TAB_URL)),
-                0,
-            );
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Интерфейс
 
 /// Отправляет событие служебной вьюшке интерфейса окна.
@@ -1386,10 +1324,18 @@ fn handle_command(window: WindowId, command: Command) {
                 browser.stop_load();
             }
         }
+        Command::Navigate { url } | Command::NewTab { url: Some(url) }
+            if is_settings_url(url.trim()) =>
+        {
+            settings::show_settings(window, None);
+        }
         Command::Navigate { url } => {
             let Some(url) = address_to_open(window, &url) else {
                 return;
             };
+            if replace_settings_tab(window, &url) {
+                return;
+            }
             let Some(mut browser) = active_browser(window) else {
                 return;
             };
@@ -1432,11 +1378,27 @@ fn handle_command(window: WindowId, command: Command) {
     }
 }
 
+/// Адрес ввели на вкладке настроек. Сама она на сайт не уходит (у её браузера есть мост):
+/// на её месте открывается новая вкладка. `false` — активна другая вкладка.
+fn replace_settings_tab(window: WindowId, url: &str) -> bool {
+    let active = state().window(window).and_then(|window| {
+        let tab = window.strip.active()?;
+        is_settings_url(&tab.url).then_some((tab.id, window.strip.index_of(tab.id)?))
+    });
+    let Some((id, index)) = active else {
+        return false;
+    };
+    add_tab(window, tab_to_open(Some(url)), Insert::At(index), true);
+    close_tab(id);
+    true
+}
+
 /// Адрес по вводу пользователя: сам адрес или страница поиска. Неподдерживаемый ввод не
 /// открывается, не уходит поисковику и не пишется в лог (в нём может быть личное) — о нём
 /// узнаёт только интерфейс.
 fn address_to_open(window: WindowId, input: &str) -> Option<String> {
-    let destination = destination(input, state().search.selected())?;
+    let engine = state().prefs.search.selected();
+    let destination = destination(input, &engine)?;
     match destination {
         Destination::Open(url) => Some(url),
         Destination::Unsupported => {
@@ -1707,8 +1669,7 @@ pub fn new_app(config: Config) -> App {
             (Some(url), Some(_)) => url,
             _ => UI_START_URL.to_owned(),
         };
-        state.search = config.settings.get(SearchSettings::KEY).unwrap_or_default();
-        state.settings = Some(config.settings);
+        state.prefs = settings::load(config.settings);
     }
     EncryptApp::new(config.start_url, dev_origin)
 }
@@ -1746,6 +1707,7 @@ wrap_browser_process_handler! {
             if let Some(ui_dir) = scheme::bundled_ui_dir() {
                 scheme::install_handlers(ui_dir);
             }
+            settings::apply_mode();
             let url = Some(self.start_url.as_str()).filter(|url| *url != NEW_TAB_URL);
             open_window(vec![tab_to_open(url)], 0, None);
         }
@@ -1821,14 +1783,15 @@ fn open_window(tabs: Vec<Tab>, active: usize, bounds: Option<Bounds>) -> WindowI
 }
 
 fn create_window(init: WindowInit) -> WindowId {
-    let (id, ui_url, size) = {
+    let (id, size) = {
         let mut state = state();
         let id = state.ids.next_window();
         state.windows.push(WindowState::new(id));
-        (id, state.ui_url.clone(), state.window_size)
+        (id, state.window_size)
     };
+    let ui_url = settings::ui_url();
     let ui_settings = BrowserSettings {
-        background_color: UI_BACKGROUND,
+        background_color: settings::background(),
         ..Default::default()
     };
     let ui_view = browser_view_create(
@@ -1959,6 +1922,7 @@ wrap_window_delegate! {
                     state.app_name.clone()
                 };
                 window.set_title(Some(&CefString::from(app_name.as_str())));
+                window.set_background_color(settings::background());
             } else if popup.is_some() {
                 window.add_child_view(popup.as_mut());
                 if let Some(layout) = &layout {
@@ -2023,6 +1987,16 @@ wrap_window_delegate! {
                     let window = state.windows.remove(index);
                     state.windows.push(window);
                 }
+            }
+        }
+
+        // Сменилась тема macOS или режим в настройках. CEF при этом сбрасывает фон окна.
+        fn on_theme_colors_changed(&self, window: Option<&mut Window>, _chrome_theme: i32) {
+            settings::appearance_changed();
+            if let Some(window) = window
+                && self.ui_view.borrow().is_some()
+            {
+                window.set_background_color(settings::background());
             }
         }
 
@@ -2387,10 +2361,11 @@ wrap_load_handler! {
             _http_status_code: i32,
         ) {
             // Интерфейс мог загрузиться позже вкладки: отдаём ему текущее состояние.
-            if !frame.is_some_and(|frame| frame.is_main() != 0) {
+            let Some(frame) = frame.filter(|frame| frame.is_main() != 0) else {
                 return;
-            }
+            };
             let id = WindowId(self.window);
+            settings::ui_loaded(id, &CefString::from(&frame.url()).to_string());
             push_tabs(id);
             push_fullscreen_state(id);
             let new_tab = state()
@@ -2528,7 +2503,11 @@ wrap_display_handler! {
                 set_navigating(id, true);
                 return;
             }
+            let new_tab = is_new_tab_url(&url).then(|| url.clone());
             set_tab_url(id, url);
+            if let Some(url) = new_tab {
+                settings::new_tab_opened(id, &url);
+            }
         }
 
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
@@ -2718,6 +2697,9 @@ wrap_life_span_handler! {
         }
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
+            if let Some(id) = tab_id(self.tab) {
+                settings::settings_closed(id);
+            }
             browser_closed(browser);
         }
     }
@@ -2795,6 +2777,25 @@ wrap_load_handler! {
     }
 }
 
+/// Заново читает цвета открытых сайтов: `theme-color` может зависеть от темы.
+fn read_site_colors() {
+    let pages: Vec<(TabId, Browser)> = state()
+        .windows
+        .iter()
+        .flat_map(|window| window.tabs.iter())
+        .filter_map(|tab| Some((tab.id, tab.browser.clone()?)))
+        .collect();
+    for (id, browser) in pages {
+        let Some(frame) = browser.main_frame() else {
+            continue;
+        };
+        let url = CefString::from(&frame.url()).to_string();
+        if is_web_url(&url) {
+            frame.source(Some(&mut SiteColorVisitor::new(id.0, url)));
+        }
+    }
+}
+
 wrap_string_visitor! {
     struct SiteColorVisitor {
         tab: u64,
@@ -2805,7 +2806,7 @@ wrap_string_visitor! {
         fn visit(&self, string: Option<&CefString>) {
             let started = Instant::now();
             let html = string.map(CefString::to_string).unwrap_or_default();
-            let color = encrypt_core::site_color::from_html(&html, macos::is_dark_mode());
+            let color = encrypt_core::site_color::from_html(&html, settings::is_dark());
             if debug_tabs() {
                 eprintln!(
                     "[encrypt] tabs: tab {} site color {color:?} from {} KB in {:.1} ms",
@@ -2868,16 +2869,23 @@ wrap_request_handler! {
 
         fn on_before_browse(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             request: Option<&mut Request>,
-            _user_gesture: i32,
+            user_gesture: i32,
             is_redirect: i32,
         ) -> i32 {
             let url = request
                 .map(|request| CefString::from(&request.url()).to_string())
                 .unwrap_or_default();
             let main_frame = frame.is_some_and(|frame| frame.is_main() != 0);
+            if main_frame
+                && user_gesture != 0
+                && is_redirect == 0
+                && settings::opened_from_new_tab(tab_id(self.tab), browser.as_deref(), &url)
+            {
+                return 1;
+            }
             let allowed = is_allowed_site_url(&url, main_frame, is_redirect != 0);
             if !allowed {
                 eprintln!("[encrypt] tabs: blocked navigation to {url:?}");
@@ -2924,6 +2932,8 @@ mod tests {
         for url in [
             "encrypt://ui/index.html",
             "encrypt://ui",
+            "encrypt://settings/",
+            "encrypt://settings/?section=newtab",
             "encrypt://other/",
             "ENCRYPT://ui/",
             "file:///etc/passwd",
@@ -3029,5 +3039,9 @@ mod tests {
     fn new_tab_page_has_empty_address() {
         assert_eq!(shown_url("encrypt://newtab/"), "");
         assert_eq!(shown_url("https://a.b/"), "https://a.b/");
+        assert_eq!(
+            shown_url("encrypt://settings/?mode=dark"),
+            "encrypt://settings"
+        );
     }
 }

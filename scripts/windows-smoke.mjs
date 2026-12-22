@@ -75,7 +75,7 @@ check(!!cleared, 'Esc возвращает адрес страницы', cleared
 // --- Страница новой вкладки --------------------------------------------------
 await a.send({ type: 'NewTab' })
 const newTabTarget = await waitFor(async () => (await pages()).find((t) => t.url.startsWith('encrypt://newtab/')))
-check(newTabTarget?.url === 'encrypt://newtab/?engine=google', 'новая вкладка получает поисковик', newTabTarget?.url)
+check(newTabTarget?.url.startsWith('encrypt://newtab/?engine=google&'), 'новая вкладка получает поисковик', newTabTarget?.url)
 const nt = await connect(newTabTarget)
 await waitFor(() => nt.evaluate(`!!document.querySelector('.search input')`))
 check(

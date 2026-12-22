@@ -8,6 +8,7 @@
  *
  * Механизм и проверки безопасности описаны в docs/ipc.md.
  */
+import type { ThemeSettings } from '../theme/theme'
 
 /** Вкладка, как её присылает ядро (`encrypt_core::tabs::Tab`). */
 export interface TabInfo {
@@ -70,6 +71,8 @@ export type IpcEvent =
   | { type: 'FocusAddressBar'; select: boolean }
   /** Введённый адрес не поддерживается: перехода не было, ввод остаётся в поле. */
   | { type: 'AddressUnsupported' }
+  /** Тему сменили в настройках. */
+  | { type: 'ThemeChanged'; theme: Pick<ThemeSettings, 'mode' | 'palette' | 'customAccent' | 'siteTint'> }
 
 interface Bridge {
   send(json: string): void

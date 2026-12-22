@@ -1,49 +1,52 @@
 <script lang="ts">
   /*
    * Страница новой вкладки: поиск, частые сайты, обои по желанию.
-   * Моста к ядру нет: поиск — обычный переход, настройки — localStorage,
-   * своя картинка обоев — IndexedDB этой страницы. В покое ничего не работает.
+   * Моста к ядру нет: поиск — обычный переход, набор сайтов — localStorage, остальное
+   * ядро передаёт в адресе. Своя картинка обоев — IndexedDB этой страницы.
+   * В покое ничего не работает.
    */
   import { onDestroy } from 'svelte'
   import Icon from '../chrome/Icon.svelte'
-  import { getTheme, onThemeChange, type ThemeState } from '../theme/theme'
+  import { themeFromQuery } from '../theme/query'
+  import { getTheme, initTheme, onThemeChange, type ThemeState } from '../theme/theme'
   import { engineFromQuery, type SearchEngine } from './engines'
   import SearchBox from './SearchBox.svelte'
-  import { loadSettings, saveSettings, type NewTabSettings } from './settings'
-  import SettingsPanel from './SettingsPanel.svelte'
+  import { DEFAULT_VIEW, loadSettings, saveSites, viewFromQuery, withView, type NewTabView } from './settings'
   import SiteGrid from './SiteGrid.svelte'
-  import { DEFAULT_SITES } from './sites'
+  import type { Site } from './sites'
   import Wallpaper from './Wallpaper.svelte'
-  import {
-    clearWallpaper,
-    loadWallpaper,
-    MIN_VEIL,
-    prepareImage,
-    saveWallpaper,
-    veilAlpha,
-    type ImageStats,
-  } from './wallpaper'
+  import { loadWallpaper, MIN_VEIL, veilAlpha, type ImageStats } from './wallpaper'
 
   let { go = (url: string) => location.assign(url) }: { go?: (url: string) => void } = $props()
 
-  let settings = $state<NewTabSettings>(loadSettings())
+  const stored = loadSettings()
+  let sites = $state.raw<Site[]>(stored.sites)
 
-  // Поисковик браузера (меню «Encrypt → Поисковик») приходит в адресе страницы. Выбор на
-  // странице действует только на ней; новый выбор в меню важнее: ядро меняет адрес
+  // Настройки браузера приходят в адресе страницы. Когда их меняют, ядро меняет адрес
   // открытой страницы без перезагрузки и шлёт popstate.
+  let view = $state.raw<NewTabView>(viewFromQuery(location.search) ?? stored.view ?? DEFAULT_VIEW)
   let browserEngine = $state.raw(engineFromQuery(location.search))
+  // Выбор поисковика на странице действует только на ней; новый выбор в браузере важнее.
   let picked = $state.raw<SearchEngine | null>(null)
   const engine = $derived(picked ?? browserEngine)
   const pick = (choice: SearchEngine) => (picked = choice)
 
-  function onpopstate() {
-    browserEngine = engineFromQuery(location.search)
-    picked = null
+  // До 1.5 вид хранила страница: ядро его ещё не знает, сообщаем адресом (docs/settings.md).
+  if (!viewFromQuery(location.search) && stored.view) {
+    history.replaceState(null, '', withView(location.search, stored.view))
   }
 
-  function update(patch: Partial<NewTabSettings>) {
-    settings = { ...settings, ...patch }
-    saveSettings(settings)
+  function onpopstate() {
+    initTheme(themeFromQuery(location.search))
+    view = viewFromQuery(location.search) ?? view
+    const next = engineFromQuery(location.search)
+    if (next.id !== browserEngine.id || next.template !== browserEngine.template) picked = null
+    browserEngine = next
+  }
+
+  function changeSites(next: Site[]) {
+    sites = next
+    saveSites(next)
   }
 
   let theme = $state<ThemeState>(getTheme())
@@ -52,92 +55,50 @@
   /* ---- Своя картинка ---- */
   let imageUrl = $state<string | null>(null)
   let imageStats = $state<ImageStats | null>(null)
-  let imageError = $state('')
   const veil = $derived(imageStats ? veilAlpha(imageStats, theme.scheme) : MIN_VEIL)
-
-  function showImage(blob: Blob, stats: ImageStats) {
-    if (imageUrl) URL.revokeObjectURL(imageUrl)
-    imageUrl = URL.createObjectURL(blob)
-    imageStats = stats
-  }
 
   // Картинку читаем, только если она выбрана: без обоев страница ничего не загружает.
   $effect(() => {
-    if (settings.wallpaper !== 'custom' || imageUrl) return
+    if (view.wallpaper !== 'custom' || imageUrl) return
     loadWallpaper()
       .then((stored) => {
-        if (stored) showImage(stored.blob, stored.stats)
-        else update({ wallpaper: 'none' })
+        if (!stored) return
+        imageUrl = URL.createObjectURL(stored.blob)
+        imageStats = stored.stats
       })
-      .catch(() => update({ wallpaper: 'none' }))
+      .catch(() => {})
   })
 
   onDestroy(() => {
     if (imageUrl) URL.revokeObjectURL(imageUrl)
   })
 
-  async function pickImage(file: File) {
-    imageError = ''
-    try {
-      const prepared = await prepareImage(file)
-      await saveWallpaper(prepared)
-      showImage(prepared.blob, prepared.stats)
-      update({ wallpaper: 'custom' })
-    } catch (e) {
-      imageError = e instanceof Error && e.message ? e.message : 'Не удалось открыть картинку'
-    }
-  }
-
-  async function removeImage() {
-    await clearWallpaper().catch(() => {})
-    if (imageUrl) URL.revokeObjectURL(imageUrl)
-    imageUrl = null
-    imageStats = null
-    if (settings.wallpaper === 'custom') update({ wallpaper: 'none' })
-  }
-
-  const hasImage = $derived(imageUrl !== null)
-  const onWallpaper = $derived(settings.wallpaper !== 'none')
+  const onWallpaper = $derived(view.wallpaper !== 'none')
 </script>
 
 <svelte:window {onpopstate} />
 
-<Wallpaper id={settings.wallpaper} {imageUrl} {veil} />
+<Wallpaper id={view.wallpaper} {imageUrl} {veil} />
 
 <div class="page" class:on-wallpaper={onWallpaper}>
   <main>
     <h1 class="wordmark">Encrypt</h1>
     <SearchBox {engine} {browserEngine} onengine={pick} ongo={go} />
-    {#if settings.showSites}
-      <SiteGrid sites={settings.sites} onchange={(sites) => update({ sites })} />
+    {#if view.showSites}
+      <SiteGrid {sites} onchange={changeSites} />
     {/if}
   </main>
 
   <button
     type="button"
     class="settings-btn"
-    popovertarget="newtab-settings"
+    onclick={() => go('encrypt://settings/?section=newtab')}
     aria-label="Настройки новой вкладки"
     title="Настройки новой вкладки"
   >
     <Icon name="gear" />
   </button>
 </div>
-
-<SettingsPanel
-  id="newtab-settings"
-  {settings}
-  {engine}
-  {browserEngine}
-  {hasImage}
-  {imageError}
-  onengine={pick}
-  onwallpaper={(id) => update({ wallpaper: id })}
-  onimage={pickImage}
-  onremoveimage={removeImage}
-  onshowsites={(show) => update({ showSites: show })}
-  onresetsites={() => update({ sites: DEFAULT_SITES.map((s) => ({ ...s })), showSites: true })}
-/>
 
 <style>
   .page {

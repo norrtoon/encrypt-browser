@@ -5,11 +5,12 @@ use std::cell::RefCell;
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::Retained,
-    runtime::{AnyObject, NSObject, NSObjectProtocol, Sel},
+    runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel},
     sel,
 };
 use objc2_app_kit::{
-    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSMenu,
+    NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
+    NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSMenu, NSMenuDelegate,
     NSMenuItem, NSMenuItemValidation,
 };
 use objc2_foundation::{NSLocale, NSString};
@@ -32,8 +33,10 @@ pub struct MenuActions {
     pub can_reopen_closed: Box<dyn Fn() -> bool>,
     /// Фокус в адресную строку (Cmd+L).
     pub focus_address_bar: Box<dyn Fn()>,
-    /// Названия поисковиков для подменю «Поисковик».
-    pub search_engines: Vec<String>,
+    /// Открыть настройки (Cmd+,).
+    pub open_settings: Box<dyn Fn()>,
+    /// Названия поисковиков для подменю «Поисковик». Читаются при каждом открытии меню.
+    pub search_engines: Box<dyn Fn() -> Vec<String>>,
     /// Номер выбранного поисковика в `search_engines`.
     pub selected_search_engine: Box<dyn Fn() -> Option<usize>>,
     /// Выбрать поисковик по номеру.
@@ -74,7 +77,24 @@ pub fn is_dark_mode() -> bool {
     })
 }
 
-/// Ставит главное меню: «Encrypt» (поисковик, скрыть, выйти), «Файл» (вкладки и окна),
+/// Задаёт вид приложения: тёмный, светлый или как в системе (`None`). Его берут меню и
+/// диалоги, а Chromium передаёт сайтам. Вызывать в главном потоке.
+pub fn set_dark_mode(dark: Option<bool>) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    // SAFETY: константы AppKit живут всё время работы приложения.
+    let appearance = dark.and_then(|dark| unsafe {
+        NSAppearance::appearanceNamed(if dark {
+            NSAppearanceNameDarkAqua
+        } else {
+            NSAppearanceNameAqua
+        })
+    });
+    NSApplication::sharedApplication(mtm).setAppearance(appearance.as_deref());
+}
+
+/// Ставит главное меню: «Encrypt» (настройки, поисковик, скрыть, выйти), «Файл» (вкладки и окна),
 /// «Правка» (копировать, вставить …), «Вид» (полноэкранный режим) и «Окно» (свернуть,
 /// переключение вкладок).
 ///
@@ -89,7 +109,6 @@ pub fn install_main_menu(app_name: &str, actions: MenuActions) {
     let main_menu = NSMenu::new(mtm);
 
     // Пункты вкладок, поисковика и «Вид» вызывают движок через свою цель (MenuTarget).
-    let search_engines = actions.search_engines.clone();
     let target = MenuTarget::new(mtm, actions);
     let targeted = |item: &NSMenuItem| {
         // SAFETY: цель живёт до конца процесса (MENU_TARGET), меню держит её слабо.
@@ -97,19 +116,16 @@ pub fn install_main_menu(app_name: &str, actions: MenuActions) {
     };
 
     let app_menu = submenu(mtm, &main_menu, app_name);
-    // Пока нет экрана настроек, поисковик выбирается здесь.
+    targeted(&add(
+        mtm,
+        &app_menu,
+        "Настройки…",
+        Some(sel!(openEncryptSettings:)),
+        ",",
+    ));
+    // Список поисковиков меняется в настройках: подменю собирает `menuNeedsUpdate:`.
     let engines = submenu(mtm, &app_menu, "Поисковик");
-    for (index, name) in search_engines.iter().enumerate() {
-        let item = add(
-            mtm,
-            &engines,
-            name,
-            Some(sel!(selectEncryptSearchEngine:)),
-            "",
-        );
-        item.setTag(index as isize);
-        targeted(&item);
-    }
+    engines.setDelegate(Some(ProtocolObject::from_ref(&*target)));
     app_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add(
         mtm,
@@ -287,6 +303,11 @@ define_class!(
             (self.ivars().focus_address_bar)();
         }
 
+        #[unsafe(method(openEncryptSettings:))]
+        fn open_settings(&self, _sender: Option<&AnyObject>) {
+            (self.ivars().open_settings)();
+        }
+
         #[unsafe(method(selectEncryptSearchEngine:))]
         fn select_search_engine(&self, sender: Option<&NSMenuItem>) {
             if let Some(index) = sender.and_then(|item| usize::try_from(item.tag()).ok()) {
@@ -311,6 +332,21 @@ define_class!(
     }
 
     unsafe impl NSObjectProtocol for MenuTarget {}
+
+    unsafe impl NSMenuDelegate for MenuTarget {
+        // Подменю «Поисковик» перед показом.
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn menu_needs_update(&self, menu: &NSMenu) {
+            menu.removeAllItems();
+            for (index, name) in (self.ivars().search_engines)().iter().enumerate() {
+                let action = Some(sel!(selectEncryptSearchEngine:));
+                let item = add(self.mtm(), menu, name, action, "");
+                item.setTag(index as isize);
+                // SAFETY: цель живёт до конца процесса (MENU_TARGET).
+                unsafe { item.setTarget(Some(self)) };
+            }
+        }
+    }
 
     unsafe impl NSMenuItemValidation for MenuTarget {
         #[unsafe(method(validateMenuItem:))]

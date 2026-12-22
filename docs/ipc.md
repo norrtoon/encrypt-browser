@@ -12,7 +12,7 @@
 | Ядро → UI | `frame.execute_java_script("window.__encryptReceive(<json>)")` только в главном фрейме служебной вьюшки |
 | Типы | crate `ipc` (`Command`, `Event`), копия типов в `ui/src/chrome/ipc.ts` |
 
-Команды (навигационные — для активной вкладки): `Back`, `Forward`, `Reload`, `Stop`, `Navigate { url }` (`url` — адрес или запрос, [search.md](search.md)), `NewTab { url? }`, `NewWindow`, `ReopenClosed`, `CloseTab { id }`, `ActivateTab { id, keepFocus? }`, `MoveTab { id, index }`, `DropTab { id, x, y }`, `SetTabMuted { id, muted }`, `ShowTabMenu { id, x, y }`. События: `TabsChanged { tabs, active }`, `TabUpdated { tab }`, `TabDropped { id, x }`, `FocusAddressBar { select }`, `AddressUnsupported`, `FullscreenChanged { fullscreen, content }` ([fullscreen.md](fullscreen.md)). Формат — JSON, тег `type`, поля событий в camelCase. Вкладки — [tabs.md](tabs.md).
+Команды (навигационные — для активной вкладки): `Back`, `Forward`, `Reload`, `Stop`, `Navigate { url }` (`url` — адрес или запрос, [search.md](search.md)), `NewTab { url? }`, `NewWindow`, `ReopenClosed`, `CloseTab { id }`, `ActivateTab { id, keepFocus? }`, `MoveTab { id, index }`, `DropTab { id, x, y }`, `SetTabMuted { id, muted }`, `ShowTabMenu { id, x, y }`. События: `TabsChanged { tabs, active }`, `TabUpdated { tab }`, `TabDropped { id, x }`, `FocusAddressBar { select }`, `AddressUnsupported`, `FullscreenChanged { fullscreen, content }` ([fullscreen.md](fullscreen.md)), `ThemeChanged { theme }` ([settings.md](settings.md)). Формат — JSON, тег `type`, поля событий в camelCase. Вкладки — [tabs.md](tabs.md).
 
 ## Почему так
 
@@ -39,6 +39,29 @@
 4. **Вьюшки не меняются местами.** `SiteRequestHandler::on_before_browse` не даёт вкладке сайта открыть `encrypt://ui` — ни переходом со страницы, ни редиректом, ни командой браузера; страницу новой вкладки `encrypt://newtab` — только в главном фрейме и не редиректом, а `file:`, `chrome:` и другие служебные схемы — никогда ([tabs.md](tabs.md), «Безопасность»). У `encrypt://newtab` моста нет. `UiRequestHandler` не даёт служебной вьюшке уйти с интерфейса.
 5. **Проверка содержимого.** `Command::decode` принимает только известные команды, лимит 64 КБ. Команды с несуществующей вкладкой или вкладкой другого окна ничего не делают ([windows.md](windows.md)). Ввод для `Navigate` и `NewTab` проходит `encrypt_search::destination`: открываются только `http(s)` и `about:blank`, текст уходит поисковику, а `javascript:`, `data:`, `file:`, `encrypt:` и прочие схемы отклоняются и в лог не пишутся ([search.md](search.md)).
 
+## Страница настроек (1.5)
+
+Настройки открываются вкладкой, но должны менять состояние браузера. Мост у них свой, а не мост интерфейса:
+
+| | Интерфейс | Настройки |
+|---|---|---|
+| Адрес | `encrypt://ui` | `encrypt://settings` |
+| Объект в странице | `window.encryptIpc` | `window.encryptSettings` |
+| Process message | `encrypt.command` | `encrypt.settings` |
+| Команды | `Command` | `SettingsCommand`: `Change { patch }`, `PreviewAccent { color }`, `SaveEngine { request, id, name, template }`, `DeleteEngine { id }`, `Reset` |
+| События | `window.__encryptReceive` | `window.__encryptSettings`: `Values { values }`, `EngineSaved { request, error }`, `OpenSection { section }` |
+| Кто принимает | `UiClient` | `SettingsClient` |
+
+**Набор команд.** Только настройки. Вкладками, окнами и навигацией через этот мост управлять нельзя: `SettingsCommand` таких команд не разбирает.
+
+**Отправитель.** `SettingsClient` ставится одной вкладке при её создании, если её адрес — `encrypt://settings` (`add_tab`). Адреса со страниц и от других программ до этого места не доходят: их пропускает только `is_web_url`. Команда принимается, если она пришла из renderer, именно от браузера этой вкладки, из главного фрейма и со страницы `encrypt://settings`. У остальных вкладок `SiteClient`: сообщения он не обрабатывает, какое бы имя у них ни было.
+
+**Сайт не попадает на страницу настроек.** Ссылку и фрейм с сайта отсекает `DISPLAY_ISOLATED`, переход, редирект и команду браузера — `is_allowed_site_url`, новое окно — `on_before_popup`. Во фрейме страница не откроется и у себя: `frame-ancestors 'none'`, а мост даётся только главному фрейму.
+
+**Вкладка настроек не попадает на сайт.** `SettingsRequestHandler` пускает её только на `encrypt://settings`. Поэтому адрес, введённый на вкладке настроек, открывается в новой вкладке с другим браузером, а настройки закрываются. Исключение — `about:blank`: о нём CEF не спрашивает. Моста у пустой страницы нет, адрес не проходит проверку отправителя, и на сайт с неё не уйти.
+
+**Шестерёнка новой вкладки.** Моста у `encrypt://newtab` по-прежнему нет. Она переходит на `encrypt://settings/?section=newtab`; ядро отменяет переход и открывает настройки вкладкой. Так оно делает, только если главный фрейм вкладки показывает новую вкладку и переход начал пользователь; из адреса берётся одно известное слово — раздел.
+
 ### Как проверялось
 
 `scripts/ipc-smoke.mjs` — проверка через Chrome DevTools Protocol, без зависимостей:
@@ -57,6 +80,8 @@ node scripts/ipc-smoke.mjs 9222
 - ядро отклоняет `javascript:`, `file:`, `encrypt:` и неизвестные команды (видно в логе `[encrypt] ipc: …`);
 - сайт не получает мост ни через `<iframe src="encrypt://ui/…">`, ни через `location.href = 'encrypt://ui/…'`, ни через `window.open`, ни через `Page.navigate` от имени браузера;
 - служебная вьюшка не переходит на сайты.
+
+С 1.5 скрипт проверяет и страницу настроек: сайт не открывает её переходом, ссылкой, окном, фреймом и командой браузера; мост настроек не принимает команды вкладок; вкладка настроек не уходит на сайт.
 
 Модульные тесты: разбор команд и событий (`crates/ipc`), нормализация адреса (`crates/core`), распознавание адреса интерфейса и похожих на него (`engine/src/ui_url.rs`), пути схемы (`engine/src/mac/scheme.rs`).
 
@@ -89,7 +114,8 @@ dist/Encrypt.app/Contents/MacOS/Encrypt --ui-dev-url=http://localhost:5173/
 
 - `crates/ipc/src/lib.rs` — типы и константы протокола
 - `crates/engine/src/mac/browser.rs` — окно, раскладка и вкладки, `UiClient` / `SiteClient`, команды и события
-- `crates/engine/src/mac/renderer.rs` — мост в renderer
-- `crates/engine/src/mac/scheme.rs` — схема `encrypt://ui` и `encrypt://newtab`
+- `crates/ipc/src/settings.rs`, `crates/engine/src/mac/browser/settings.rs` — протокол и вкладка настроек
+- `crates/engine/src/mac/renderer.rs` — мосты в renderer
+- `crates/engine/src/mac/scheme.rs` — схема `encrypt://ui`, `encrypt://newtab` и `encrypt://settings`
 - `crates/engine/src/ui_url.rs` — что считается адресом интерфейса
-- `ui/src/chrome/ipc.ts`, `tabs.svelte.ts` — сторона интерфейса
+- `ui/src/chrome/ipc.ts`, `tabs.svelte.ts` — сторона интерфейса, `ui/src/settings/bridge.ts` — сторона настроек

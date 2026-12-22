@@ -4,11 +4,11 @@
  */
 import { mount } from 'svelte'
 import '../theme/theme.css'
+import { themeFromQuery } from '../theme/query'
 import { initTheme } from '../theme/theme'
 import NewTab from './NewTab.svelte'
-import { themeFromQuery } from './settings'
 
-// Тема — из параметров адреса (их может передать ядро), иначе по умолчанию.
+// Тема — из параметров адреса, которые передаёт ядро.
 initTheme(themeFromQuery(location.search))
 
 const target = document.getElementById('app')

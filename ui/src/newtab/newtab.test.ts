@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'vitest'
 import inputCases from '../../../crates/search/tests/input_cases.json'
 import { contrast, parseHex } from '../theme/color'
+import { themeFromQuery } from '../theme/query'
 import { AA, computeScheme, PALETTES, type ResolvedMode } from '../theme/palette'
 import { destination, engineById, engineChoices, engineFromQuery, ENGINES, searchUrl } from './engines'
 import { resolveInput } from './input'
-import { defaultSettings, parseSettings, themeFromQuery } from './settings'
+import { DEFAULT_VIEW, parseSettings, viewFromQuery, withView } from './settings'
 import { colorFromHost, DEFAULT_SITES, gridColumns, inkOn, letterOf, MAX_SITES, titleFromUrl } from './sites'
 import { GRADIENT_SPOTS, gradientContrast, MIN_VEIL, statsFromPixels, veilAlpha } from './wallpaper'
 
@@ -99,9 +100,8 @@ describe('поисковики', () => {
 
 describe('настройки', () => {
   test('повреждённые данные — значения по умолчанию', () => {
-    expect(parseSettings(null)).toEqual(defaultSettings())
-    expect(parseSettings('{oops')).toEqual(defaultSettings())
-    expect(parseSettings('42')).toEqual(defaultSettings())
+    const base = { sites: DEFAULT_SITES, view: null }
+    for (const raw of [null, '{oops', '42', '{}']) expect(parseSettings(raw), String(raw)).toEqual(base)
   })
 
   test('сохраняются только корректные поля и сайты', () => {
@@ -117,25 +117,36 @@ describe('настройки', () => {
         ],
       }),
     )
-    expect(s.showSites).toBe(false)
-    expect(s.wallpaper).toBe('dusk')
+    expect(s.view).toEqual({ showSites: false, wallpaper: 'dusk' })
     expect(s.sites[0].id).toBe('a')
     expect(s.sites.some((x) => x.id === 'b' || x.id === 'c')).toBe(false)
     expect(s.sites.length).toBe(MAX_SITES)
   })
 
+  test('вид из адреса страницы', () => {
+    expect(viewFromQuery('?engine=bing&wallpaper=mist&sites=0')).toEqual({ wallpaper: 'mist', showSites: false })
+    for (const bad of ['', '?wallpaper=mist', '?sites=1', '?wallpaper=neon&sites=1', '?wallpaper=mist&sites=yes'])
+      expect(viewFromQuery(bad), bad).toBeNull()
+  })
+
+  test('прежний выбор страницы дописывается в адрес для ядра', () => {
+    const view = { wallpaper: 'dusk', showSites: false } as const
+    expect(withView('?engine=google&mode=dark', view)).toBe('?engine=google&mode=dark&wallpaper=dusk&sites=0')
+    expect(viewFromQuery(withView('', view))).toEqual(view)
+  })
+
   test('тема из адреса страницы', () => {
     expect(themeFromQuery('?palette=blue&mode=light')).toEqual({ palette: 'blue', mode: 'light' })
     expect(themeFromQuery('?accent=%2322c55e&power=saving')).toEqual({ customAccent: '#22c55e', powerSaving: true })
-    expect(themeFromQuery('?palette=neon&mode=night&accent=red')).toEqual({})
+    expect(themeFromQuery('?mode=system&tint=0')).toEqual({ mode: 'system', siteTint: false })
+    expect(themeFromQuery('?palette=neon&mode=night&accent=red&tint=x')).toEqual({})
   })
 })
 
 describe('сайты', () => {
   test('по умолчанию 4 сайта, обои «Сияние»', () => {
     expect(DEFAULT_SITES.map((s) => s.title)).toEqual(['YouTube', 'GitHub', 'Gmail', 'Reddit'])
-    const d = parseSettings(null)
-    expect(d.wallpaper).toBe('aurora')
+    expect(DEFAULT_VIEW).toEqual({ wallpaper: 'aurora', showSites: true })
   })
 
   test('сетка: один ряд до 5 плиток, дальше два ровных ряда', () => {
