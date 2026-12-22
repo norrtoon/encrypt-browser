@@ -81,6 +81,8 @@ struct TabView {
     id: TabId,
     view: BrowserView,
     browser: Option<Browser>,
+    /// Переход из адресной строки, на который сайт ещё не ответил.
+    navigating: bool,
 }
 
 /// Окно браузера: полоса интерфейса и вкладки.
@@ -362,6 +364,29 @@ fn update_tab(id: TabId, change: impl FnOnce(&mut Tab)) {
     send_to_ui(window, &Event::TabUpdated { tab });
 }
 
+/// Отмечает, что вкладка ждёт ответа на переход из адресной строки. Возвращает прежнее
+/// значение.
+fn set_navigating(id: TabId, navigating: bool) -> bool {
+    let mut state = state();
+    state
+        .window_of_mut(id)
+        .and_then(|window| window.tabs.iter_mut().find(|tab| tab.id == id))
+        .is_some_and(|tab| std::mem::replace(&mut tab.navigating, navigating))
+}
+
+/// Записывает адрес вкладки.
+fn set_tab_url(id: TabId, url: String) {
+    update_tab(id, |tab| {
+        // Иконка и цвет относятся к прежнему сайту. Внутри сайта оставляем их до новых:
+        // иначе панель мигала бы при каждом переходе.
+        if origin_of(&tab.url) != origin_of(&url) {
+            tab.favicon = None;
+            tab.site_color = None;
+        }
+        tab.url = url;
+    });
+}
+
 /// Вкладка, которую предстоит открыть; номер ей даст [`add_tab`].
 fn tab_to_open(url: Option<&str>) -> Tab {
     let url = url.map_or_else(new_tab_url, str::to_owned);
@@ -430,6 +455,7 @@ fn add_tab(window_id: WindowId, tab: Tab, at: Insert, activate: bool) {
             id,
             view: view.clone(),
             browser: None,
+            navigating: false,
         });
         window.strip.insert(tab, at, activate);
     }
@@ -1047,6 +1073,15 @@ fn handle_command(window: WindowId, command: Command) {
             let Some(mut browser) = active_browser(window) else {
                 return;
             };
+            // Адрес показываем сразу, как Chrome: CEF сообщит о нём (`on_address_change`),
+            // только когда сайт ответит, а до того вкладка считалась бы пустой.
+            let tab = state()
+                .window(window)
+                .and_then(|window| window.strip.active_tab());
+            if let Some(id) = tab {
+                set_navigating(id, true);
+                set_tab_url(id, url.clone());
+            }
             if let Some(frame) = browser.main_frame() {
                 frame.load_url(Some(&CefString::from(url.as_str())));
             }
@@ -2114,15 +2149,13 @@ wrap_display_handler! {
                 return;
             }
             let url = url.map(CefString::to_string).unwrap_or_default();
-            update_tab(id, |tab| {
-                // Иконка и цвет относятся к прежнему сайту. Внутри сайта оставляем их до
-                // новых: иначе панель мигала бы при каждом переходе.
-                if origin_of(&tab.url) != origin_of(&url) {
-                    tab.favicon = None;
-                    tab.site_color = None;
-                }
-                tab.url = url;
-            });
+            // Адрес ввели раньше, чем открылась страница новой вкладки: она не должна
+            // стереть его.
+            if set_navigating(id, false) && is_new_tab_url(&url) {
+                set_navigating(id, true);
+                return;
+            }
+            set_tab_url(id, url);
         }
 
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
@@ -2324,7 +2357,7 @@ wrap_load_handler! {
     impl LoadHandler {
         fn on_loading_state_change(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             is_loading: i32,
             can_go_back: i32,
             can_go_forward: i32,
@@ -2337,6 +2370,17 @@ wrap_load_handler! {
                 tab.can_go_back = can_go_back != 0;
                 tab.can_go_forward = can_go_forward != 0;
             });
+            // Загрузка кончилась, а страница не сменилась (остановили, скачивание):
+            // возвращаем адрес открытой страницы. На новой вкладке оставляем введённый.
+            if is_loading == 0 && set_navigating(id, false) {
+                let url = browser
+                    .and_then(|browser| browser.main_frame())
+                    .map(|frame| CefString::from(&frame.url()).to_string())
+                    .filter(|url| !url.is_empty() && !is_new_tab_url(url));
+                if let Some(url) = url {
+                    set_tab_url(id, url);
+                }
+            }
         }
 
         fn on_load_end(

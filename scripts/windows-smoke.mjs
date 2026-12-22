@@ -13,6 +13,7 @@
 // в лог не попал. Сеть нужна: example.com, example.org, google.com.
 
 import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 
 const port = Number(process.argv[2] ?? 9222)
 const log = process.argv[3]
@@ -63,6 +64,10 @@ async function connect(target) {
 
 /** Интерфейс окна: запоминает последние события ядра. */
 async function openUi(target) {
+  if (!target) {
+    console.log('FAIL  окна нет, дальше проверять нечего')
+    process.exit(1)
+  }
   const ui = await connect(target)
   // Приёмник событий ставит скрипт страницы: до него подменять нечего.
   await waitFor(() => ui.evaluate(`!!window.__encryptReceive && !!document.querySelector('.tab')`))
@@ -84,7 +89,7 @@ async function openUi(target) {
   ui.send = (command) => ui.evaluate(`window.encryptIpc.send(${JSON.stringify(JSON.stringify(command))})`)
   ui.tabs = () => ui.evaluate('window.__smoke.tabs')
   ui.dom = () =>
-    ui.evaluate(`[...document.querySelectorAll('.tab')].map((t) => ({ id: Number(t.dataset.sortId),
+    ui.evaluate(`[...document.querySelectorAll('.tab:not([aria-hidden])')].map((t) => ({ id: Number(t.dataset.sortId),
       active: t.getAttribute('aria-selected') === 'true' }))`)
   // Список мог прийти до нас: перенос вкладки на её же место присылает его снова.
   const [tab] = await ui.dom()
@@ -178,6 +183,50 @@ const ntError = await waitFor(() => nt.evaluate(`document.querySelector('.search
 check(ntError === 'Адрес не поддерживается', 'новая вкладка тоже не принимает неподдерживаемый адрес', ntError)
 nt.close()
 
+// --- Сайт не отвечает --------------------------------------------------------
+// Свой сервер, чтобы не зависеть от сети: /page отвечает, остальное молчит.
+const silent = createServer((request, response) => {
+  if (request.url === '/page') response.end('<!doctype html><title>page</title>')
+}).listen(0, '127.0.0.1')
+await new Promise((r) => silent.once('listening', r))
+const silentUrl = `http://127.0.0.1:${silent.address().port}/`
+const lastTab = async () => (await a.tabs()).tabs.at(-1)
+await a.send({ type: 'NewTab' })
+await waitFor(async () => (await a.dom()).length === 4)
+await a.type(silentUrl)
+check(
+  !!(await waitFor(async () => (await a.address()).value === silentUrl, 1000)),
+  'адрес сайта, который не отвечает, виден сразу',
+  (await a.address()).value,
+)
+const silentTab = (await lastTab()).id
+await a.send({ type: 'CloseTab', id: silentTab })
+await waitFor(async () => (await a.dom()).length === 3)
+await a.send({ type: 'ReopenClosed' })
+const silentAgain = await waitFor(async () => {
+  const tab = await lastTab()
+  return tab.id !== silentTab && tab.url === silentUrl ? tab : null
+}, 2000)
+check(!!silentAgain, '  …и вкладка с ним возвращается после закрытия')
+const committed = `${silentUrl}page`
+await a.type(committed)
+const opened = await waitFor(async () => (await lastTab()).title === 'page', 5000)
+check(!!opened, '  …и из неё открывается сайт, который отвечает')
+await a.type(silentUrl)
+await waitFor(async () => (await activeUrl(a)) === silentUrl, 1000)
+await a.send({ type: 'Stop' })
+check(
+  !!(await waitFor(async () => (await activeUrl(a)) === committed, 2000)),
+  '  …а «Остановить» на открытом сайте возвращает его адрес',
+  await activeUrl(a),
+)
+silent.close()
+silent.closeAllConnections()
+await a.send({ type: 'CloseTab', id: (await lastTab()).id })
+await waitFor(async () => (await a.dom()).length === 3)
+await a.send({ type: 'ActivateTab', id: (await lastTab()).id })
+await waitFor(async () => (await activeUrl(a)) === '')
+
 // --- Два окна ----------------------------------------------------------------
 await a.send({ type: 'NewWindow' })
 const second = await waitFor(async () => (await uiTargets()).find((t) => t.id !== first.id))
@@ -209,7 +258,7 @@ check(
   dom,
 )
 check(
-  !(await a.evaluate(`[...document.querySelectorAll('.tab')].some((t) => t.ariaLabel.includes('звук выключен'))`)),
+  !(await a.evaluate(`[...document.querySelectorAll('.tab:not([aria-hidden])')].some((t) => t.ariaLabel.includes('звук выключен'))`)),
   '  …и не выключает в нём звук',
 )
 const urlA = await activeUrl(a)
