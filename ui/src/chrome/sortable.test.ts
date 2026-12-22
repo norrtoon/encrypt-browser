@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { dragTo, type Span } from './sortable'
+import { dragTo, edgeSpeed, type Span } from './sortable'
 
 /** Список с зазором 2px, как в полосе вкладок; начало не в нуле, как на экране. */
 function row(sizes: number[], origin = 78): Span[] {
@@ -65,5 +65,35 @@ describe('dragTo', () => {
     expect(dragTo(spans, 0, FAR).delta).toBe(444)
     expect(dragTo(spans, 1, -FAR).delta).toBe(-222)
     expect(dragTo(equal(1), 0, FAR)).toEqual({ delta: 0, target: 0 })
+  })
+})
+
+describe('edgeSpeed', () => {
+  const view: Span = { start: 100, size: 600 }
+
+  test('в середине стоит', () => {
+    for (const p of [156, 300, 400, 644]) expect(edgeSpeed(p, view)).toBe(0)
+  })
+
+  test('к началу — минус, к концу — плюс, симметрично', () => {
+    expect(edgeSpeed(110, view)).toBeLessThan(0)
+    expect(edgeSpeed(690, view)).toBeGreaterThan(0)
+    expect(edgeSpeed(110, view)).toBeCloseTo(-edgeSpeed(690, view))
+  })
+
+  test('чем ближе к краю, тем быстрее; за краем скорость предельная', () => {
+    const speeds = [645, 660, 680, 699].map((p) => edgeSpeed(p, view))
+    expect(speeds).toEqual([...speeds].sort((a, b) => a - b))
+    expect(new Set(speeds).size).toBe(4)
+    // У границы полосы начинается почти с нуля, без рывка.
+    expect(speeds[0]).toBeLessThan(5)
+    expect(edgeSpeed(700, view)).toBe(1200)
+    expect(edgeSpeed(5000, view)).toBe(1200)
+    expect(edgeSpeed(-5000, view)).toBe(-1200)
+  })
+
+  test('в узком окне середина остаётся спокойной', () => {
+    expect(edgeSpeed(130, { start: 100, size: 60 })).toBe(0)
+    expect(edgeSpeed(100, { start: 100, size: 60 })).toBe(-1200)
   })
 })
