@@ -7,13 +7,13 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use encrypt_ipc::{SuggestionItem, SuggestionKind};
-use encrypt_search::{Candidate, Source, suggest};
+use encrypt_search::{Candidate, Folded, Source, suggest_folded};
 use encrypt_storage::history::Page;
 
 use super::*;
 
-/// Сколько страниц истории просматриваем: последние по времени. Отбор из 20 тысяч занимает
-/// около 7 мс, памяти нужно несколько мегабайт.
+/// Сколько страниц истории просматриваем: последние по времени. Замеры — в
+/// docs/suggestions.md.
 const MAX_PAGES: usize = 20_000;
 
 /// Сколько строк в списке (`MAX_ROWS` в ui/src/suggest/suggest.ts).
@@ -197,7 +197,11 @@ fn run(session: u64, queue: &Receiver<Job>) {
         // Набирают быстрее, чем мы отбираем: нужен только последний запрос.
         for job in std::iter::once(job).chain(queue.try_iter()) {
             match job {
-                Job::Pages(read) => pages = Some(read),
+                Job::Pages(read) => {
+                    // Прежние страницы освобождаем до того, как готовить новые.
+                    drop(pages.take());
+                    pages = Some(read.into_iter().map(fold).collect::<Vec<_>>());
+                }
                 Job::Query(next) => query = Some(next),
             }
         }
@@ -220,23 +224,40 @@ fn run(session: u64, queue: &Receiver<Job>) {
     }
 }
 
-fn answer(query: &Query, pages: &[Page], now: SystemTime) -> Answer {
+/// Приводим тексты один раз: на каждую букву это было бы дольше самого отбора.
+fn fold(page: Page) -> (Page, Folded) {
+    let folded = Folded::new(&page.url, &page.title);
+    (page, folded)
+}
+
+fn answer(query: &Query, pages: &[(Page, Folded)], now: SystemTime) -> Answer {
+    let tabs: Vec<_> = query
+        .tabs
+        .iter()
+        .map(|tab| Folded::new(&tab.url, &tab.title))
+        .collect();
     let mut candidates = Vec::with_capacity(query.tabs.len() + pages.len());
-    candidates.extend(query.tabs.iter().map(|tab| Candidate {
-        url: &tab.url,
-        title: &tab.title,
-        source: Source::OpenTab,
-        visits: 0,
-        last_visit: None,
+    candidates.extend(query.tabs.iter().zip(&tabs).map(|(tab, folded)| {
+        let tab = Candidate {
+            url: &tab.url,
+            title: &tab.title,
+            source: Source::OpenTab,
+            visits: 0,
+            last_visit: None,
+        };
+        (tab, folded)
     }));
-    candidates.extend(pages.iter().map(|page| Candidate {
-        url: &page.url,
-        title: &page.title,
-        source: Source::History,
-        visits: page.visits,
-        last_visit: Some(page.last_visit),
+    candidates.extend(pages.iter().map(|(page, folded)| {
+        let page = Candidate {
+            url: &page.url,
+            title: &page.title,
+            source: Source::History,
+            visits: page.visits,
+            last_visit: Some(page.last_visit),
+        };
+        (page, folded)
     }));
-    let found = suggest(&query.text, &candidates, now, MAX_ROWS);
+    let found = suggest_folded(&query.text, &candidates, now, MAX_ROWS);
     let (items, targets) = found
         .into_iter()
         .map(|found| {
@@ -330,7 +351,8 @@ mod tests {
             page("https://a.example/", "Рецепты"),
             page("https://b.example/", "Рецепты пирогов"),
             page("https://c.example/", "Погода"),
-        ];
+        ]
+        .map(fold);
         let answer = answer(&query, &pages, SystemTime::UNIX_EPOCH);
         assert_eq!(answer.request, 7);
         let mut targets = answer.targets.clone();

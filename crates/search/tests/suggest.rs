@@ -216,6 +216,14 @@ fn duplicates_are_merged() {
 }
 
 #[test]
+fn of_equal_tabs_the_one_with_the_shown_title_is_opened() {
+    let tab = |title| saved(Source::OpenTab, "https://a.example/", title);
+    let tabs = [tab("Почта"), tab("Рецепты")];
+    let found = suggest("рецепты", &tabs, now(), 8);
+    assert_eq!((found[0].index, found[0].title), (1, "Рецепты"));
+}
+
+#[test]
 fn https_copy_is_preferred() {
     let c = [
         history("http://example.org/", "", 90, 1),

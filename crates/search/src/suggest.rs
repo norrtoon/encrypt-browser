@@ -4,6 +4,8 @@ use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use std::time::SystemTime;
 
 use memchr::memmem::Finder;
@@ -78,26 +80,57 @@ pub fn suggest<'a>(
     now: SystemTime,
     limit: usize,
 ) -> Vec<Suggestion<'a>> {
+    let folded: Vec<_> = candidates
+        .iter()
+        .map(|candidate| Folded::new(candidate.url, candidate.title))
+        .collect();
+    let candidates: Vec<_> = candidates.iter().copied().zip(&folded).collect();
+    suggest_folded(query, &candidates, now, limit)
+}
+
+/// [`suggest`] для списка, из которого отбирают много раз: тексты приведены заранее, это
+/// большая часть работы.
+pub fn suggest_folded<'a>(
+    query: &str,
+    candidates: &[(Candidate<'a>, &Folded)],
+    now: SystemTime,
+    limit: usize,
+) -> Vec<Suggestion<'a>> {
     let query = Query::new(query);
     if query.words.is_empty() || limit == 0 {
         return Vec::new();
     }
 
-    // Сначала объединяем дубли: визиты нужны и от копий, не подошедших по тексту.
-    let mut groups: Vec<Group<'a>> = Vec::with_capacity(candidates.len());
-    let mut by_key: HashMap<&'a str, usize> = HashMap::with_capacity(candidates.len());
-    let mut buffers = Buffers::default();
-    for (index, candidate) in candidates.iter().enumerate() {
-        let Some(address) = Address::parse(candidate.url) else {
-            continue;
+    let mut groups: Vec<Group<'a>> = Vec::new();
+    let mut by_key: HashMap<Key<'a>, usize, BuildHasherDefault<KeyHasher>> = HashMap::default();
+    let mut rest = Vec::with_capacity(candidates.len());
+    for (index, (candidate, folded)) in candidates.iter().enumerate() {
+        let text = if query.is_punycode {
+            Address::parse(candidate.url).and_then(|address| {
+                query.score(&Folded::with_host(&address, candidate.title, true))
+            })
+        } else {
+            query.score(folded)
         };
-        let text = query.score(&address, candidate.title, &mut buffers);
-        let group = Group::new(index, candidate, &address, text);
-        match by_key.entry(address.key) {
+        if text.is_none() {
+            rest.push(index);
+            continue;
+        }
+        let group = Group::new(index, candidate, folded, text);
+        match by_key.entry(folded.key(candidate.url)) {
             Entry::Occupied(entry) => groups[*entry.get()].merge(group),
             Entry::Vacant(entry) => {
                 entry.insert(groups.len());
                 groups.push(group);
+            }
+        }
+    }
+    // Визиты и заголовок нужны и от копий, которые по тексту не подошли.
+    if !groups.is_empty() {
+        for index in rest {
+            let (candidate, folded) = &candidates[index];
+            if let Some(&group) = by_key.get(&folded.key(candidate.url)) {
+                groups[group].merge(Group::new(index, candidate, folded, None));
             }
         }
     }
@@ -106,15 +139,20 @@ pub fn suggest<'a>(
         .into_iter()
         .filter_map(|group| Some((group.score(now)?, group)))
         .collect();
-    found.sort_by(|(score_a, a), (score_b, b)| {
+    let order = |(score_a, a): &(f64, Group<'a>), (score_b, b): &(f64, Group<'a>)| {
         score_b
             .total_cmp(score_a)
             .then_with(|| a.url.len().cmp(&b.url.len()))
             .then_with(|| a.url.cmp(b.url))
-    });
+    };
+    // Одной букве подходят тысячи страниц: сортируем только те, что покажем.
+    if found.len() > limit {
+        found.select_nth_unstable_by(limit, order);
+        found.truncate(limit);
+    }
+    found.sort_by(order);
     found
         .into_iter()
-        .take(limit)
         .map(|(_, group)| Suggestion {
             index: group.index,
             url: group.url,
@@ -140,17 +178,12 @@ struct Group<'a> {
 }
 
 impl<'a> Group<'a> {
-    fn new(
-        index: usize,
-        candidate: &Candidate<'a>,
-        address: &Address<'a>,
-        text: Option<f64>,
-    ) -> Self {
+    fn new(index: usize, candidate: &Candidate<'a>, folded: &Folded, text: Option<f64>) -> Self {
         Self {
             index,
             url: candidate.url,
             source: candidate.source,
-            is_https: address.is_https,
+            is_https: folded.is_https,
             title: candidate.title,
             title_text: text,
             text,
@@ -261,11 +294,100 @@ fn strip_www(text: &str) -> &str {
     strip_prefix_ignore_case(text, "www.").unwrap_or(text)
 }
 
-/// Приведённые тексты кандидата. Общие на весь проход, чтобы не выделять память.
+/// Ключ для поиска дублей. Хеш посчитан заранее, сравниваются сами адреса.
+#[derive(PartialEq, Eq)]
+struct Key<'a> {
+    text: &'a str,
+    hash: u64,
+}
+
+impl Hash for Key<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.hash);
+    }
+}
+
+/// Отдаёт готовый хеш из [`Key`].
 #[derive(Default)]
-struct Buffers {
-    address: String,
-    title: String,
+struct KeyHasher(u64);
+
+impl Hasher for KeyHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, _bytes: &[u8]) {
+        unreachable!("only `write_u64` is used");
+    }
+
+    fn write_u64(&mut self, hash: u64) {
+        self.0 = hash;
+    }
+}
+
+/// Адрес и заголовок кандидата, приведённые к одному виду, и разбор адреса.
+#[derive(Debug, Default)]
+pub struct Folded {
+    /// Хост, путь и заголовок подряд.
+    text: Box<str>,
+    host_len: usize,
+    address_len: usize,
+    /// Место ключа ([`Address::key`]) в исходном адресе.
+    key: Range<usize>,
+    key_hash: u64,
+    is_https: bool,
+    is_root: bool,
+}
+
+impl Folded {
+    /// Адрес не `http(s)` подсказок не даёт, его текст не нужен.
+    pub fn new(url: &str, title: &str) -> Self {
+        Address::parse(url).map_or_else(Self::default, |address| {
+            let start = address.key.as_ptr().addr() - url.as_ptr().addr();
+            let mut hasher = DefaultHasher::new();
+            address.key.hash(&mut hasher);
+            Self {
+                key: start..start + address.key.len(),
+                key_hash: hasher.finish(),
+                ..Self::with_host(&address, title, false)
+            }
+        })
+    }
+
+    /// `punycode` — оставить домен записью `xn--…`.
+    fn with_host(address: &Address<'_>, title: &str, punycode: bool) -> Self {
+        let mut text = String::with_capacity(address.host.len() + address.path.len() + title.len());
+        if !punycode && address.host.contains("xn--") {
+            let (domain, port) = match address.host.split_once(':') {
+                Some((domain, _)) => address.host.split_at(domain.len()),
+                None => (address.host, ""),
+            };
+            fold_into(&mut text, &domain_to_unicode(domain));
+            fold_into(&mut text, port);
+        } else {
+            fold_into(&mut text, address.host);
+        }
+        let host_len = text.len();
+        fold_into(&mut text, &percent_decode(address.path));
+        let address_len = text.len();
+        fold_into(&mut text, title);
+        Self {
+            text: text.into_boxed_str(),
+            host_len,
+            address_len,
+            key: 0..0,
+            key_hash: 0,
+            is_https: address.is_https,
+            is_root: matches!(address.path, "" | "/"),
+        }
+    }
+
+    fn key<'a>(&self, url: &'a str) -> Key<'a> {
+        Key {
+            text: &url[self.key.clone()],
+            hash: self.key_hash,
+        }
+    }
 }
 
 /// Запрос, разбитый на слова и приведённый к одному виду.
@@ -310,32 +432,20 @@ impl Query {
     }
 
     /// Оценка совпадения или `None`, если какое-то слово не нашлось.
-    fn score(&self, address: &Address<'_>, title: &str, buffers: &mut Buffers) -> Option<f64> {
-        buffers.address.clear();
-        if !self.is_punycode && address.host.contains("xn--") {
-            let (domain, port) = match address.host.split_once(':') {
-                Some((domain, _)) => address.host.split_at(domain.len()),
-                None => (address.host, ""),
-            };
-            fold_into(&mut buffers.address, &domain_to_unicode(domain));
-            fold_into(&mut buffers.address, port);
-        } else {
-            fold_into(&mut buffers.address, address.host);
+    fn score(&self, folded: &Folded) -> Option<f64> {
+        // Не `http(s)`.
+        if folded.host_len == 0 {
+            return None;
         }
-        let host_len = buffers.address.len();
-        fold_into(&mut buffers.address, &percent_decode(address.path));
-        buffers.title.clear();
-        fold_into(&mut buffers.title, title);
-
+        let (address_text, title) = folded.text.split_at(folded.address_len);
         let mut sum = 0.0;
         let mut typed_address = false;
         for word in &self.words {
-            let score = word.score(&buffers.address, host_len, &buffers.title)?;
+            let score = word.score(address_text, folded.host_len, title)?;
             typed_address |= score == ADDRESS_START;
             sum += score;
         }
-        let is_root = matches!(address.path, "" | "/");
-        let bonus = if typed_address && is_root {
+        let bonus = if typed_address && folded.is_root {
             SITE_ROOT
         } else {
             0.0

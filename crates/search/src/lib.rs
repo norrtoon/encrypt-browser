@@ -12,4 +12,4 @@ mod suggest;
 pub use engines::{BuiltinEngine, CustomEngine, SearchEngine, TemplateError};
 pub use input::{Destination, Input, destination, parse_input};
 pub use settings::{EngineId, SaveError, SearchSettings};
-pub use suggest::{Candidate, Source, Suggestion, suggest};
+pub use suggest::{Candidate, Folded, Source, Suggestion, suggest, suggest_folded};
