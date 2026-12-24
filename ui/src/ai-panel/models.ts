@@ -24,8 +24,9 @@ function parse(url: string | null): URL | null {
   }
 }
 
+/** Ровно те адреса, для которых ядро разрешает `http` (`Endpoint::is_local`). */
 function isLoopback(url: URL): boolean {
-  return /^(localhost|127(\.\d+){3}|\[::1\])$/.test(url.hostname)
+  return ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
 }
 
 /** Модель работает на этом Mac: данные страницы никуда не уходят. */
@@ -71,12 +72,15 @@ export function validateDraft(draft: ModelDraft, saved: ModelInfo | null = null)
 
   if (draft.kind === 'compatible') {
     const url = parse(draft.baseUrl)
+    // Те же правила, что в crates/ai-providers/src/endpoint.rs.
     if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:')) {
-      errors.baseUrl = 'Введите адрес, например http://localhost:11434/v1'
+      errors.baseUrl = 'Введите адрес, например https://openrouter.ai/api/v1'
     } else if (url.username || url.password) {
       errors.baseUrl = 'Уберите логин и пароль из адреса'
-    } else if (url.protocol === 'http:' && !isLoopback(url) && (key || keepsKey)) {
-      errors.baseUrl = 'По http:// ключ ушёл бы без шифрования. Нужен адрес https://'
+    } else if (/[?#]/.test(url.href)) {
+      errors.baseUrl = 'Уберите из адреса всё после знака ? или #'
+    } else if (url.protocol === 'http:' && !isLoopback(url)) {
+      errors.baseUrl = 'По http:// переписка ушла бы без шифрования. Нужен https://, а http:// подходит только для этого Mac'
     } else if (keepsKey && !sameTarget) {
       errors.apiKey = 'Адрес изменился, введите ключ для него'
     }

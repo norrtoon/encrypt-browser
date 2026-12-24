@@ -107,7 +107,7 @@
           aria-describedby={errors.baseUrl ? 'ai-url-error' : 'ai-url-hint'}
         />
         {@render problem('ai-url-error', errors.baseUrl)}
-        <span class="help" id="ai-url-hint">Подходит любой сервер с API в формате OpenAI</span>
+        <span class="help" id="ai-url-hint">Любой сервер с API в формате OpenAI. Нужен https://, для сервера на этом Mac подойдёт http://localhost</span>
         <div class="presets">
           {#each PRESETS as p (p.name)}
             <button
