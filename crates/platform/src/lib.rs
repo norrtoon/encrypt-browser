@@ -1,7 +1,8 @@
 //! Код под конкретную ОС (SPEC §4, правило 2). Сейчас только macOS, Windows добавится
 //! второй реализацией рядом.
 
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 
 // Связи между crates заданы заранее по SPEC §4; уберутся, когда появится реальный код.
 use encrypt_core as _;
@@ -42,9 +43,44 @@ pub fn preferred_languages() -> Vec<String> {
     }
 }
 
+/// Создаёт пустой файл, доступный только пользователю, а у существующего убирает доступ
+/// для остальных.
+pub fn make_private_file(path: &Path) -> io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let file = options.mode(0o600).open(path)?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+    }
+    #[cfg(not(unix))]
+    options.open(path).map(drop)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn private_file_is_closed_to_others_and_keeps_its_content() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("encrypt-private-{}", std::process::id()));
+        let mode = |path: &Path| {
+            let metadata = std::fs::metadata(path).expect("file exists");
+            metadata.permissions().mode() & 0o777
+        };
+        make_private_file(&path).expect("created");
+        assert_eq!(mode(&path), 0o600);
+        std::fs::write(&path, "x").expect("written");
+        let open = std::fs::Permissions::from_mode(0o644);
+        std::fs::set_permissions(&path, open).expect("changed");
+        make_private_file(&path).expect("fixed");
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(std::fs::read(&path).expect("read"), b"x");
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn profile_dir_is_under_application_support() {

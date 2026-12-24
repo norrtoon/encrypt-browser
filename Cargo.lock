@@ -800,6 +800,8 @@ name = "encrypt-storage"
 version = "0.1.0"
 dependencies = [
  "encrypt-core",
+ "encrypt-platform",
+ "rusqlite",
  "serde",
  "serde_json",
 ]

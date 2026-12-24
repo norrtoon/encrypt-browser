@@ -7,23 +7,28 @@
 //! (по одному на вкладку) сообщает о навигации сайта и не принимает process messages.
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use cef::*;
-use encrypt_core::closed::{Bounds, Closed, ClosedStack, SavedTab};
+use encrypt_core::closed::{Closed, ClosedStack};
 use encrypt_core::icon_color::{self, IconColors};
+use encrypt_core::session::{Bounds, SavedTab, SavedWindow};
 use encrypt_core::tabs::{IdGen, Insert, Tab, TabId, Window as TabStrip, WindowId};
 use encrypt_core::{NEW_TAB_URL, is_new_tab_url, is_settings_url};
 use encrypt_ipc::{COMMAND_MESSAGE, Command, Event, UI_START_URL};
 use encrypt_platform::{macos, macos_hint, macos_window};
 use encrypt_search::{Destination, SearchSettings, destination};
+use encrypt_storage::Storage;
 use encrypt_storage::settings::Settings;
 
 use super::scheme;
 use crate::Config;
 use crate::ui_url::{DEV_ORIGIN_SWITCH, is_ui_url, origin_of};
 
+mod history;
+mod session;
 mod settings;
 
 use settings::{Preferences, SettingsClient, new_tab_url};
@@ -89,6 +94,10 @@ struct TabView {
     /// Переход из адресной строки, на который сайт ещё не ответил.
     navigating: bool,
     theme: ThemeColor,
+    /// Посещение, записанное в историю последним.
+    last_visit: Option<history::LastVisit>,
+    /// Вкладка из прошлого запуска, её страница ещё не открылась. Это не новое посещение.
+    restored: bool,
 }
 
 /// Задал ли сайт цвет сам (`theme-color`). Цвет значка нужен, только если не задал.
@@ -108,11 +117,14 @@ struct WindowState {
     ui: Option<Browser>,
     /// Модель вкладок.
     strip: TabStrip,
+    /// Вьюшки вкладок. У восстановленной вкладки, на которую ещё не переходили, её нет.
     tabs: Vec<TabView>,
     /// Окно закрывается: вкладки закрываются вместе с ним, а не по одной.
     closing: bool,
-    /// Место на экране перед закрытием, для восстановления окна.
+    /// Последнее место на экране не в полноэкранном режиме, для восстановления окна.
     last_bounds: Option<Bounds>,
+    /// Окно входит в полноэкранный режим или выходит из него: размеры промежуточные.
+    in_transition: bool,
     /// Активная вкладка в полноэкранном режиме Fullscreen API (видео, элемент).
     /// `on_fullscreen_mode_change` приходит раньше, чем `host.is_fullscreen()` начинает
     /// возвращать `true`, поэтому учитываем оба признака.
@@ -136,6 +148,7 @@ impl WindowState {
             tabs: Vec::new(),
             closing: false,
             last_bounds: None,
+            in_transition: false,
             content_fullscreen: false,
             window_fullscreen_for_content: false,
             drag_regions: Vec::new(),
@@ -172,6 +185,10 @@ struct State {
     /// Цвета значков сайтов.
     icon_colors: IconColors,
     prefs: Preferences,
+    session: session::SessionSaver,
+    /// База профиля. `None` — ещё не открыта: до `on_context_initialized` неизвестно, не
+    /// работает ли с профилем другая копия.
+    storage: Option<Storage>,
     ui_url: String,
     app_name: String,
     dev_origin: Option<String>,
@@ -276,6 +293,7 @@ pub fn close_all_browsers() {
         post_task(ThreadId::UI, Some(&mut task));
         return;
     }
+    session::quitting();
     let (browsers, windows) = {
         let mut state = state();
         let mut windows = Vec::new();
@@ -298,6 +316,14 @@ pub fn close_all_browsers() {
             host.close_browser(0);
         }
     }
+}
+
+/// Пользователь отменил выход или закрытие окна.
+pub fn closing_cancelled() {
+    for window in &mut state().windows {
+        window.closing = false;
+    }
+    session::resumed();
 }
 
 wrap_task! {
@@ -332,6 +358,7 @@ fn shown_url(url: &str) -> String {
 
 /// Отправляет интерфейсу окна полный список вкладок.
 fn push_tabs(window: WindowId) {
+    session::changed();
     let event = {
         let state = state();
         let Some(window) = state.window(window) else {
@@ -355,7 +382,7 @@ fn tab_for_ui(tab: &Tab) -> Tab {
 
 /// Обновляет вкладку в модели и сообщает интерфейсу.
 fn update_tab(id: TabId, change: impl FnOnce(&mut Tab)) {
-    let (window, tab) = {
+    let (window, tab, before) = {
         let mut state = state();
         let Some(window) = state.window_of_mut(id) else {
             return;
@@ -369,8 +396,14 @@ fn update_tab(id: TabId, change: impl FnOnce(&mut Tab)) {
         if *tab == before {
             return;
         }
-        (window_id, tab_for_ui(tab))
+        (window_id, tab.clone(), before)
     };
+    if (&tab.url, tab.muted) != (&before.url, before.muted) {
+        session::changed();
+    } else if SavedTab::from(&tab) != SavedTab::from(&before) {
+        session::details_changed();
+    }
+    let tab = tab_for_ui(&tab);
     send_to_ui(window, &Event::TabUpdated { tab });
 }
 
@@ -534,6 +567,8 @@ fn tab_to_restore(saved: SavedTab) -> Tab {
     }
     Tab {
         title: saved.title,
+        favicon: saved.favicon,
+        site_color: saved.site_color,
         pinned: saved.pinned,
         muted: saved.muted,
         ..Tab::new(TabId(0), saved.url)
@@ -543,19 +578,60 @@ fn tab_to_restore(saved: SavedTab) -> Tab {
 /// Открывает вкладку в окне.
 fn add_tab(window_id: WindowId, tab: Tab, at: Insert, activate: bool) {
     let started = Instant::now();
-    let (id, window, size) = {
-        let mut state = state();
-        let Some(window) = state
-            .window(window_id)
-            .and_then(|window| window.window.clone())
-        else {
+    session::resumed();
+    let Some(id) = insert_tab(window_id, tab, at, activate) else {
+        return;
+    };
+    if debug_tabs() {
+        state().new_tab_timer = Some((id, started));
+    }
+    load_tab(id, false);
+    push_tabs(window_id);
+    let is_active = state()
+        .window(window_id)
+        .is_some_and(|window| window.strip.active_tab() == Some(id));
+    if is_active {
+        show_active_tab(window_id, true);
+    }
+    if debug_tabs() {
+        eprintln!(
+            "[encrypt] tabs: tab {} created and shown in {:.1} ms",
+            id.0,
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+}
+
+/// Ставит вкладку в полосу окна, не загружая: в полосе видны её заголовок и значок.
+/// Загрузит её [`load_tab`], самое позднее — при переходе на неё.
+fn insert_tab(window_id: WindowId, tab: Tab, at: Insert, activate: bool) -> Option<TabId> {
+    let mut state = state();
+    let id = state.ids.next_tab();
+    let window = state.window_mut(window_id)?;
+    window.window.as_ref()?;
+    window.strip.insert(Tab { id, ..tab }, at, activate)?;
+    Some(id)
+}
+
+/// Создаёт вкладке браузер, если его ещё нет. `restored` — вкладка из прошлого запуска.
+fn load_tab(id: TabId, restored: bool) {
+    let (window, mut tab, size) = {
+        let state = state();
+        let Some(own) = state.window_of(id) else {
             return;
         };
-        let id = state.ids.next_tab();
-        (id, window, state.window_size)
+        let is_loaded = own.tabs.iter().any(|view| view.id == id);
+        let (Some(window), Some(tab), false) = (&own.window, own.strip.tab(id), is_loaded) else {
+            return;
+        };
+        (window.clone(), tab.clone(), state.window_size)
     };
-    let tab = Tab { id, ..tab };
-    let muted = tab.muted;
+    // Тема и поисковик в адресе могли устареть, пока вкладка ждала.
+    if restored && is_new_tab_url(&tab.url) {
+        tab.url = new_tab_url();
+    } else if restored && is_settings_url(&tab.url) {
+        tab.url = settings::settings_url(settings::section_of(&tab.url));
+    }
     // Вкладка настроек — единственная, от которой ядро принимает команды: у неё свой Client,
     // и на сайты она не переходит. Адреса со страниц и от других программ сюда не попадают:
     // они проходят `is_web_url`.
@@ -578,14 +654,11 @@ fn add_tab(window_id: WindowId, tab: Tab, at: Insert, activate: bool) {
     ) else {
         return;
     };
-    // Вкладку записываем до добавления в окно: браузер создаётся прямо в
+    // Вьюшку записываем до добавления в окно: браузер создаётся прямо в
     // `add_child_view`, и `on_after_created` должен её найти.
     {
         let mut state = state();
-        if debug_tabs() {
-            state.new_tab_timer = Some((id, started));
-        }
-        let Some(window) = state.window_mut(window_id) else {
+        let Some(window) = state.window_of_mut(id) else {
             return;
         };
         window.tabs.push(TabView {
@@ -594,8 +667,9 @@ fn add_tab(window_id: WindowId, tab: Tab, at: Insert, activate: bool) {
             browser: None,
             navigating: false,
             theme: ThemeColor::Unknown,
+            last_visit: None,
+            restored,
         });
-        window.strip.insert(tab, at, activate);
     }
     // Вьюшка сначала скрыта: показывает её `show_active_tab`.
     let mut child = View::from(&view);
@@ -607,22 +681,8 @@ fn add_tab(window_id: WindowId, tab: Tab, at: Insert, activate: bool) {
     {
         layout.set_flex_for_view(Some(&mut child), 1);
     }
-    if muted {
+    if tab.muted {
         set_tab_muted(id, true);
-    }
-    push_tabs(window_id);
-    let is_active = state()
-        .window(window_id)
-        .is_some_and(|window| window.strip.active_tab() == Some(id));
-    if is_active {
-        show_active_tab(window_id, true);
-    }
-    if debug_tabs() {
-        eprintln!(
-            "[encrypt] tabs: tab {} created and shown in {:.1} ms",
-            id.0,
-            started.elapsed().as_secs_f64() * 1000.0
-        );
     }
 }
 
@@ -678,9 +738,16 @@ fn open_from_outside(url: &str) {
     }
 }
 
-/// Показывает активную вкладку окна и прячет остальные. `focus` — перевести на неё фокус (на
+/// Показывает активную вкладку окна и прячет остальные; если она ещё не загружена, загружает.
+/// `focus` — перевести на неё фокус (на
 /// новой вкладке — в адресную строку).
 fn show_active_tab(window_id: WindowId, focus: bool) {
+    let active = state()
+        .window(window_id)
+        .and_then(|window| window.strip.active_tab());
+    if let Some(id) = active {
+        load_tab(id, true);
+    }
     let (window, active, views) = {
         let state = state();
         let Some(state) = state.window(window_id) else {
@@ -767,6 +834,7 @@ pub fn focus_location() {
 
 /// Делает вкладку активной. `focus` — перевести на неё фокус.
 fn activate_tab(id: TabId, focus: bool) {
+    session::resumed();
     let (window, previous, fullscreen, old) = {
         let mut state = state();
         let Some(window) = state.window_of_mut(id) else {
@@ -795,6 +863,7 @@ fn activate_tab(id: TabId, focus: bool) {
 
 /// Закрывает вкладку (с onbeforeunload). Последняя вкладка закрывает окно, как в Chrome.
 fn close_tab(id: TabId) {
+    session::resumed();
     let (window, last, browser) = {
         let mut state = state();
         let Some(window) = state.window_of_mut(id) else {
@@ -818,7 +887,7 @@ fn close_tab(id: TabId) {
     match browser.and_then(|browser| browser.host()) {
         // Дальше `SiteLifeSpanHandler::do_close` уберёт вьюшку.
         Some(host) => host.close_browser(0),
-        // Браузер ещё не создан: убираем вьюшку сразу.
+        // Браузера ещё нет (в том числе у незагруженной вкладки): убираем её сразу.
         None => remove_tab(id),
     }
 }
@@ -838,7 +907,8 @@ fn remove_tab(id: TabId) {
         let view = index.map(|index| window.tabs.remove(index).view);
         let cef_window = window.window.clone();
         let empty = window.strip.is_empty();
-        if let (Some(tab), Some(position)) = (closed, position) {
+        let private = window.strip.private;
+        if let (Some(tab), Some(position), false) = (closed, position, private) {
             state.closed.push_tab(window_id, position, &tab);
         }
         (view, window_id, cef_window, was_active, empty)
@@ -861,16 +931,16 @@ fn remove_tab(id: TabId) {
 }
 
 /// Вынимает вкладку из окна, не закрывая: браузер и страница живут дальше. Дальше вкладку
-/// нужно поставить в другое окно (`put_tab`). `None` — вкладки уже нет или её окно
-/// закрывается.
-fn take_tab(id: TabId) -> Option<(Tab, TabView)> {
+/// нужно поставить в другое окно (`put_tab`). У незагруженной вкладки вьюшки нет. `None` —
+/// вкладки уже нет или её окно закрывается.
+fn take_tab(id: TabId) -> Option<(Tab, Option<TabView>)> {
     let (tab, view, window_id, window, was_active, empty) = {
         let mut state = state();
         let window = state.window_of_mut(id).filter(|window| !window.closing)?;
-        let index = window.tabs.iter().position(|tab| tab.id == id)?;
+        let index = window.tabs.iter().position(|tab| tab.id == id);
         let was_active = window.strip.active_tab() == Some(id);
         let tab = window.strip.close(id)?;
-        let view = window.tabs.remove(index);
+        let view = index.map(|index| window.tabs.remove(index));
         let empty = window.strip.is_empty();
         (
             tab,
@@ -881,10 +951,12 @@ fn take_tab(id: TabId) -> Option<(Tab, TabView)> {
             empty,
         )
     };
-    let mut child = View::from(&view.view);
-    child.set_visible(0);
-    if let Some(window) = &window {
-        window.remove_child_view(Some(&mut child));
+    if let Some(view) = &view {
+        let mut child = View::from(&view.view);
+        child.set_visible(0);
+        if let Some(window) = &window {
+            window.remove_child_view(Some(&mut child));
+        }
     }
     if !empty {
         push_tabs(window_id);
@@ -904,27 +976,29 @@ fn take_tab(id: TabId) -> Option<(Tab, TabView)> {
 }
 
 /// Ставит вынутую вкладку в конец окна и показывает её.
-fn put_tab(window_id: WindowId, tab: Tab, view: TabView) {
+fn put_tab(window_id: WindowId, tab: Tab, view: Option<TabView>) {
     let id = tab.id;
-    let mut child = View::from(&view.view);
+    let mut child = view.as_ref().map(|view| View::from(&view.view));
     let window = {
         let mut state = state();
         let Some(state) = state.window_mut(window_id) else {
             return;
         };
-        state.tabs.push(view);
+        state.tabs.extend(view);
         state.strip.insert(tab, Insert::End, true);
         state.window.clone()
     };
     let Some(window) = window else {
         return;
     };
-    window.add_child_view(Some(&mut child));
-    if let Some(layout) = window
-        .get_layout()
-        .and_then(|layout| layout.as_box_layout())
-    {
-        layout.set_flex_for_view(Some(&mut child), 1);
+    if let Some(child) = &mut child {
+        window.add_child_view(Some(&mut *child));
+        if let Some(layout) = window
+            .get_layout()
+            .and_then(|layout| layout.as_box_layout())
+        {
+            layout.set_flex_for_view(Some(child), 1);
+        }
     }
     push_tabs(window_id);
     show_active_tab(window_id, true);
@@ -974,6 +1048,8 @@ fn detach_tab(id: TabId, cursor: Option<(i32, i32)>) {
     };
     create_window(WindowInit {
         tabs: Vec::new(),
+        restored: false,
+        extra: None,
         moved: Some(moved),
         active: 0,
         bounds,
@@ -1047,10 +1123,11 @@ fn set_tab_muted(id: TabId, muted: bool) {
         .window_of(id)
         .and_then(|window| window.browser(id))
         .and_then(|browser| browser.host());
+    // Незагруженная вкладка получит звук, когда загрузится (`load_tab`).
     if let Some(host) = host {
         host.set_audio_muted(i32::from(muted));
-        update_tab(id, |tab| tab.muted = muted);
     }
+    update_tab(id, |tab| tab.muted = muted);
 }
 
 /// Пункты меню вкладки. Номера — от `MENU_ID_USER_FIRST` (include/internal/cef_types.h).
@@ -1241,8 +1318,12 @@ pub fn reopen_closed() {
             active,
             bounds,
         } => {
-            let tabs = tabs.into_iter().map(tab_to_restore).collect();
-            let new = open_window(tabs, active, bounds);
+            let window = SavedWindow {
+                tabs,
+                active,
+                bounds,
+            };
+            let new = session::restore_window(window, None, false);
             state().closed.window_restored(id, new);
         }
     }
@@ -1291,6 +1372,7 @@ fn command_tab(command: &Command) -> Option<TabId> {
 
 /// Выполняет команду интерфейса окна `window`. Управлять можно только своим окном.
 fn handle_command(window: WindowId, command: Command) {
+    session::resumed();
     if let Some(tab) = command_tab(&command) {
         let own = state()
             .window(window)
@@ -1345,6 +1427,7 @@ fn handle_command(window: WindowId, command: Command) {
                 .window(window)
                 .and_then(|window| window.strip.active_tab());
             if let Some(id) = tab {
+                with_view(id, |view| view.restored = false);
                 set_navigating(id, true);
                 set_tab_url(id, url.clone());
             }
@@ -1669,14 +1752,33 @@ pub fn new_app(config: Config) -> App {
             (Some(url), Some(_)) => url,
             _ => UI_START_URL.to_owned(),
         };
-        state.prefs = settings::load(config.settings);
     }
-    EncryptApp::new(config.start_url, dev_origin)
+    EncryptApp::new(config.start_url, config.profile_dir, dev_origin)
+}
+
+/// Открывает базу профиля и читает настройки.
+fn open_storage(profile_dir: Option<&PathBuf>) {
+    let storage = Storage::open(profile_dir.map(PathBuf::as_path));
+    storage.history().remove_expired(SystemTime::now());
+    let prefs = settings::load(storage.settings());
+    let mut state = state();
+    state.prefs = prefs;
+    state.storage = Some(storage);
+}
+
+/// Дописывает базу перед выходом.
+pub fn close_storage() {
+    let storage = state().storage.take();
+    if let Some(storage) = storage {
+        storage.sessions().closed();
+        storage.close();
+    }
 }
 
 wrap_app! {
     struct EncryptApp {
         start_url: String,
+        profile_dir: Option<PathBuf>,
         dev_origin: Option<String>,
     }
 
@@ -1688,6 +1790,7 @@ wrap_app! {
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(EncryptBrowserProcessHandler::new(
                 self.start_url.clone(),
+                self.profile_dir.clone(),
                 self.dev_origin.clone(),
             ))
         }
@@ -1697,6 +1800,7 @@ wrap_app! {
 wrap_browser_process_handler! {
     struct EncryptBrowserProcessHandler {
         start_url: String,
+        profile_dir: Option<PathBuf>,
         dev_origin: Option<String>,
     }
 
@@ -1707,9 +1811,10 @@ wrap_browser_process_handler! {
             if let Some(ui_dir) = scheme::bundled_ui_dir() {
                 scheme::install_handlers(ui_dir);
             }
+            open_storage(self.profile_dir.as_ref());
             settings::apply_mode();
             let url = Some(self.start_url.as_str()).filter(|url| *url != NEW_TAB_URL);
-            open_window(vec![tab_to_open(url)], 0, None);
+            session::restore(url);
         }
 
         // Повторный запуск с тем же профилем: CEF передаёт его аргументы сюда, а вторую
@@ -1742,8 +1847,12 @@ wrap_browser_process_handler! {
 #[derive(Clone)]
 struct WindowInit {
     tabs: Vec<Tab>,
+    /// Вкладки `tabs` уже были открыты: сразу загружается только активная.
+    restored: bool,
+    /// Ещё одна вкладка в конце; она и становится активной.
+    extra: Option<Tab>,
     /// Вкладка, перенесённая из другого окна, вместо `tabs`.
-    moved: Option<(Tab, TabView)>,
+    moved: Option<(Tab, Option<TabView>)>,
     active: usize,
     bounds: Option<Bounds>,
     started: Instant,
@@ -1775,6 +1884,8 @@ fn bounds_next_to(window: &Window) -> Option<Bounds> {
 fn open_window(tabs: Vec<Tab>, active: usize, bounds: Option<Bounds>) -> WindowId {
     create_window(WindowInit {
         tabs,
+        restored: false,
+        extra: None,
         moved: None,
         active,
         bounds,
@@ -1826,6 +1937,21 @@ fn raise_window(window: WindowId) {
     }
 }
 
+/// Запоминает место окна. Полноэкранное не годится: окно восстанавливается обычным.
+fn remember_bounds(id: WindowId, window: &Window) {
+    if is_fullscreen(window) {
+        return;
+    }
+    let bounds = to_bounds(&window.bounds());
+    let changed = state()
+        .window_mut(id)
+        .filter(|window| !window.in_transition)
+        .is_some_and(|window| window.last_bounds.replace(bounds) != Some(bounds));
+    if changed {
+        session::changed();
+    }
+}
+
 fn to_bounds(rect: &Rect) -> Bounds {
     (rect.x, rect.y, rect.width, rect.height)
 }
@@ -1857,6 +1983,20 @@ fn bounds_at_cursor(cursor: (i32, i32), size: (i32, i32), area: Option<Bounds>) 
         y = y.min(ay + ah - size.1).max(ay);
     }
     (x, y, size.0, size.1)
+}
+
+/// Ставит в новое окно вкладки прошлого запуска. Загружается только активная: `extra`, если
+/// она есть, иначе `active`.
+fn fill_restored_window(window: WindowId, tabs: Vec<Tab>, active: usize, extra: Option<Tab>) {
+    for (index, tab) in tabs.into_iter().enumerate() {
+        insert_tab(window, tab, Insert::End, index == active);
+    }
+    if let Some(tab) = extra {
+        add_tab(window, tab, Insert::End, true);
+        return;
+    }
+    push_tabs(window);
+    show_active_tab(window, true);
 }
 
 /// Открывает в новом окне его вкладки. Активную — первой: она видна сразу, остальные
@@ -1937,20 +2077,20 @@ wrap_window_delegate! {
                 state().popups.push((id, window.clone()));
             }
             let init = self.init.take();
-            let (tabs, moved, active, bounds, started) = match init {
-                Some(init) => (
-                    init.tabs,
-                    init.moved,
-                    init.active,
-                    init.bounds,
-                    Some(init.started),
-                ),
-                None => (Vec::new(), None, 0, None, None),
+            let (bounds, started) = match init {
+                Some(init) => {
+                    if init.restored {
+                        fill_restored_window(id, init.tabs, init.active, init.extra);
+                    } else {
+                        fill_window(id, init.tabs, init.active);
+                    }
+                    if let Some((tab, view)) = init.moved {
+                        put_tab(id, tab, view);
+                    }
+                    (init.bounds, Some(init.started))
+                }
+                None => (None, None),
             };
-            fill_window(id, tabs, active);
-            if let Some((tab, view)) = moved {
-                put_tab(id, tab, view);
-            }
             match bounds {
                 Some((x, y, width, height)) => {
                     window.set_bounds(Some(&Rect { x, y, width, height }));
@@ -1962,6 +2102,7 @@ wrap_window_delegate! {
                     }));
                 }
             }
+            remember_bounds(id, window);
             window.show();
             let Some(started) = started else {
                 return;
@@ -1993,6 +2134,15 @@ wrap_window_delegate! {
                     let window = state.windows.remove(index);
                     state.windows.push(window);
                 }
+                drop(state);
+                // Порядок окон тоже восстанавливается.
+                session::changed();
+            }
+        }
+
+        fn on_window_bounds_changed(&self, window: Option<&mut Window>, _new_bounds: Option<&Rect>) {
+            if let Some(window) = window {
+                remember_bounds(WindowId(self.window_id), window);
             }
         }
 
@@ -2001,13 +2151,9 @@ wrap_window_delegate! {
             settings::appearance_changed();
         }
 
-        fn on_window_closing(&self, window: Option<&mut Window>) {
-            // Полноэкранное окно запоминать как есть нельзя: восстановится обычным.
-            let bounds = window
-                .filter(|window| !is_fullscreen(window))
-                .map(|window| to_bounds(&window.bounds()));
-            if let Some(state) = state().window_mut(WindowId(self.window_id)) {
-                state.last_bounds = bounds;
+        fn on_window_closing(&self, _window: Option<&mut Window>) {
+            if self.ui_view.borrow().is_some() {
+                session::window_closing();
             }
         }
 
@@ -2026,9 +2172,13 @@ wrap_window_delegate! {
             // законченный переход.
             let id = WindowId(self.window_id);
             hide_fullscreen_hint(id);
+            if let Some(state) = state().window_mut(id) {
+                state.in_transition = is_completed == 0;
+            }
             if is_completed == 0 {
                 return;
             }
+            remember_bounds(id, window);
             // Окно вышло из полноэкранного режима (зелёная кнопка, Cmd+Ctrl+F), а
             // страница ещё во весь экран: выводим и её.
             if !is_fullscreen(window) && is_active_content_fullscreen(id) {
@@ -2063,6 +2213,7 @@ wrap_window_delegate! {
                 window
             };
             drop(closed);
+            session::changed();
             *self.ui_view.borrow_mut() = None;
             *self.popup_view.borrow_mut() = None;
         }
@@ -2496,7 +2647,7 @@ wrap_display_handler! {
     impl DisplayHandler {
         fn on_address_change(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             url: Option<&CefString>,
         ) {
@@ -2515,6 +2666,7 @@ wrap_display_handler! {
             }
             let new_tab = is_new_tab_url(&url).then(|| url.clone());
             set_tab_url(id, url);
+            history::address_changed(id, browser);
             if let Some(url) = new_tab {
                 settings::new_tab_opened(id, &url);
             }
@@ -2539,6 +2691,7 @@ wrap_display_handler! {
             if let Some(window) = window {
                 window.set_title(Some(&CefString::from(title.as_str())));
             }
+            history::title_changed(id, &title);
             update_tab(id, |tab| tab.title = title);
         }
 

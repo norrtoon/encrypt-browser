@@ -1,6 +1,13 @@
-//! SQLite: история, закладки, настройки, сессии. Пока реализованы только настройки
-//! ([`settings`]), база появится на этапе 2.
+//! База профиля в SQLite: история, закладки, настройки, сессия (docs/storage.md).
+//!
+//! Всё, что пишется на диск, проходит через [`Storage`]. Приватные окна ей ничего не
+//! передают (`encrypt_core::tabs::Window::private`).
 
-use encrypt_core as _;
-
+mod db;
+pub mod history;
+pub mod session;
 pub mod settings;
+#[cfg(test)]
+mod test_profile;
+
+pub use db::{FILE_NAME, Storage};

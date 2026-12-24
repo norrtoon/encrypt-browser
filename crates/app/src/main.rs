@@ -11,6 +11,7 @@ use encrypt_ipc as _;
 use encrypt_mcp as _;
 use encrypt_passwords as _;
 use encrypt_search as _;
+use encrypt_storage as _;
 
 fn main() -> std::process::ExitCode {
     let started_at = Instant::now();
@@ -39,8 +40,7 @@ fn main() -> std::process::ExitCode {
         app_name: "Encrypt".to_owned(),
         start_url,
         window_size: (1280, 800),
-        settings: encrypt_storage::settings::Settings::open(profile_dir.as_deref()),
-        cache_dir: profile_dir,
+        profile_dir,
         ui_dev_url,
         started_at,
     };
