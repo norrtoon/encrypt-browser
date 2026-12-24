@@ -33,7 +33,7 @@
 
   const title = $derived(displayTitle(tab.title, tab.url))
   const status = $derived(
-    [tab.loading && 'загружается', tab.aiControlled && 'управляет ИИ', tab.muted ? 'звук выключен' : tab.audible && 'играет звук']
+    [tab.loading && 'загружается', tab.aiControlled && 'управляет ИИ', tab.capturing && 'использует камеру или микрофон', tab.muted ? 'звук выключен' : tab.audible && 'играет звук']
       .filter(Boolean)
       .join(', '),
   )
@@ -69,6 +69,10 @@
 
   {#if tab.aiControlled}
     <span class="ai-mark" aria-hidden="true"><Icon name="sparkle" size={12} /></span>
+  {/if}
+
+  {#if tab.capturing}
+    <span class="capture" aria-hidden="true"></span>
   {/if}
 
   {#if (tab.audible || tab.muted) && variant !== 'pinned'}
@@ -186,6 +190,20 @@
   .ai-mark {
     flex: none;
     color: var(--ai-text);
+  }
+
+  .capture {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: var(--radius-full);
+    background: var(--danger);
+  }
+
+  .pinned .capture {
+    position: absolute;
+    top: 4px;
+    right: 5px;
   }
 
   .title {

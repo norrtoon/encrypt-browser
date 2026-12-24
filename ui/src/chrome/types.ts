@@ -4,6 +4,8 @@
  * движок (preview/).
  */
 
+import type { Snippet } from 'svelte'
+
 export type TabLayout = 'horizontal' | 'vertical'
 
 export interface TabData {
@@ -30,12 +32,24 @@ export interface TabData {
   /** Сколько запросов заблокировано на странице. */
   blocked: number
   bookmarked: boolean
+  /** Сайт сейчас видит через камеру или слышит через микрофон. */
+  capturing?: boolean
 }
 
 export interface TabGroup {
   id: string
   title: string
   collapsed: boolean
+}
+
+/** Чего в панели навигации может не быть: запрос разрешения, знак камеры, кнопка загрузок. */
+export interface NavSlots {
+  /** На месте адреса, пока сайт ждёт ответа. */
+  prompt?: Snippet
+  /** Внутри адресной строки, перед её кнопками. */
+  marks?: Snippet
+  /** Справа от адресной строки. */
+  tools?: Snippet
 }
 
 /**

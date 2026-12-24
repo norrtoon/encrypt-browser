@@ -1,4 +1,5 @@
 /** Разбор адреса для показа в адресной строке и вкладке. */
+import { plainText } from '../text'
 import type { IconName } from './icons'
 
 export interface UrlParts {
@@ -33,6 +34,9 @@ export interface InternalPage {
 
 const INTERNAL_PAGES: Readonly<Record<string, InternalPage>> = {
   'encrypt://settings': { name: 'Настройки', icon: 'gear' },
+  'encrypt://history': { name: 'История', icon: 'history' },
+  'encrypt://bookmarks': { name: 'Закладки', icon: 'star' },
+  'encrypt://downloads': { name: 'Загрузки', icon: 'download' },
 }
 
 /** Адрес служебной страницы ядро присылает без параметров, поэтому сравниваем целиком. */
@@ -42,7 +46,8 @@ export function internalPage(url: string): InternalPage | null {
 
 /** Короткое имя для вкладки без заголовка: домен или «Новая вкладка». */
 export function displayTitle(title: string, url: string): string {
-  if (title.trim()) return title
+  const plain = plainText(title)
+  if (plain.trim()) return plain
   return internalPage(url)?.name ?? (urlParts(url)?.host || 'Новая вкладка')
 }
 

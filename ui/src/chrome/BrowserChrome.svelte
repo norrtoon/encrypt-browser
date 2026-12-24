@@ -13,7 +13,7 @@
   import Sidebar from './Sidebar.svelte'
   import SiteTint from './SiteTint.svelte'
   import TabStrip from './TabStrip.svelte'
-  import type { ChromeActions, TabData, TabGroup, TabLayout } from './types'
+  import type { ChromeActions, NavSlots, TabData, TabGroup, TabLayout } from './types'
 
   let {
     tabs,
@@ -24,6 +24,7 @@
     aiPanelOpen = false,
     fullscreen = false,
     actions,
+    nav: slots = {},
     page,
   }: {
     tabs: TabData[]
@@ -35,6 +36,7 @@
     /** Окно во весь экран: место под «светофор» не нужно. */
     fullscreen?: boolean
     actions: ChromeActions
+    nav?: NavSlots
     page?: Snippet
   } = $props()
 
@@ -101,6 +103,7 @@
           onnavigate={actions.onnavigate}
           onbookmark={actions.onbookmark}
           onblocker={actions.onblocker}
+          {...slots}
         />
       </div>
     </header>

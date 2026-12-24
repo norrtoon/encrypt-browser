@@ -36,6 +36,9 @@ describe('адрес', () => {
     expect(displayTitle('Почта', 'https://mail.example.com/')).toBe('Почта')
     expect(displayTitle('', 'https://mail.example.com/')).toBe('mail.example.com')
     expect(displayTitle('', '')).toBe('Новая вкладка')
+    // Символы, которые разворачивают текст, в заголовок не попадают.
+    expect(displayTitle('\u202etxt\u200b', '')).toBe('txt')
+    expect(displayTitle('\u200b', 'https://a.example/')).toBe('a.example')
   })
 })
 
