@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { blankTab, TabsModel } from './preview/model.svelte'
-import { displayTitle, inputToUrl, urlParts } from './url'
+import { displayTitle, inputToUrl, internalPage, urlParts } from './url'
 
 const SEARCH = 'https://search.example.com/?q=%s'
 
@@ -23,6 +23,13 @@ describe('адрес', () => {
       'https://search.example.com/?q=%D0%BA%D0%B0%D0%BA%20%D0%B2%D1%8B%D0%B1%D1%80%D0%B0%D1%82%D1%8C%20%D0%B1%D1%80%D0%B0%D1%83%D0%B7%D0%B5%D1%80',
     )
     expect(inputToUrl('   ', SEARCH)).toBeNull()
+  })
+
+  test('служебная страница узнаётся только по точному адресу', () => {
+    expect(internalPage('encrypt://settings')).toEqual({ name: 'Настройки', icon: 'gear' })
+    expect(displayTitle('', 'encrypt://settings')).toBe('Настройки')
+    for (const url of ['https://settings/', 'encrypt://settings.evil', 'https://a.example/encrypt://settings', 'constructor', ''])
+      expect(internalPage(url)).toBeNull()
   })
 
   test('заголовок вкладки: заголовок, домен или «Новая вкладка»', () => {

@@ -1,12 +1,13 @@
 <script lang="ts">
   /*
    * Адресная строка. В покое: замок, домен выделен, остальной адрес приглушён.
+   * У страниц самого браузера вместо замка пометка «Encrypt» и название страницы.
    * При фокусе — полный URL, выделенный целиком. Enter → onnavigate, Esc — отмена.
    * Если адрес не поддерживается (`reject`), ввод остаётся в поле с пояснением справа.
    */
   import type { Snippet } from 'svelte'
   import Icon from './Icon.svelte'
-  import { urlParts } from './url'
+  import { internalPage, urlParts } from './url'
 
   let {
     url,
@@ -32,6 +33,7 @@
   let rejected = $state(false)
   const showDraft = $derived(editing || rejected)
   const parts = $derived(urlParts(url))
+  const internal = $derived(internalPage(url))
 
   export function focus(select = false) {
     input.focus()
@@ -85,9 +87,11 @@
 </script>
 
 <div class="address" class:editing class:rejected class:compact>
-  <span class="lead" aria-hidden="true">
+  <span class="lead" class:own={internal && !showDraft} aria-hidden="true">
     {#if showDraft || !parts}
       <Icon name="search" size={14} />
+    {:else if internal}
+      Encrypt
     {:else}
       <Icon name={parts.secure ? 'lock' : 'unlock'} size={14} />
     {/if}
@@ -116,7 +120,7 @@
     {#if !showDraft && parts}
       <!-- Красивое отображение адреса поверх поля; клики проходят в input. -->
       <span class="pretty" aria-hidden="true">
-        <span class="host">{parts.host}</span>{#if !compact}<span class="rest">{parts.rest}</span>{/if}
+        <span class="host">{internal?.name ?? parts.host}</span>{#if !compact}<span class="rest">{parts.rest}</span>{/if}
       </span>
     {/if}
   </div>
@@ -174,6 +178,16 @@
     display: grid;
     flex: none;
     color: var(--text-muted);
+  }
+
+  /* Пометка служебной страницы: ни замка, ни предупреждения. */
+  .own {
+    margin-left: calc(var(--space-1) * -1);
+    padding: 1px var(--space-2);
+    border-radius: var(--radius-full);
+    background: var(--fill-active);
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
   }
 
   .field {

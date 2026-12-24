@@ -1,4 +1,5 @@
 /** Разбор адреса для показа в адресной строке и вкладке. */
+import type { IconName } from './icons'
 
 export interface UrlParts {
   /** Соединение защищено (https). */
@@ -24,10 +25,25 @@ export function urlParts(url: string): UrlParts | null {
   return { secure: u.protocol === 'https:', host, rest: path + u.search + u.hash }
 }
 
+/** Страница самого браузера: своё имя и значок вместо адреса и замка. */
+export interface InternalPage {
+  name: string
+  icon: IconName
+}
+
+const INTERNAL_PAGES: Readonly<Record<string, InternalPage>> = {
+  'encrypt://settings': { name: 'Настройки', icon: 'gear' },
+}
+
+/** Адрес служебной страницы ядро присылает без параметров, поэтому сравниваем целиком. */
+export function internalPage(url: string): InternalPage | null {
+  return Object.hasOwn(INTERNAL_PAGES, url) ? INTERNAL_PAGES[url] : null
+}
+
 /** Короткое имя для вкладки без заголовка: домен или «Новая вкладка». */
 export function displayTitle(title: string, url: string): string {
   if (title.trim()) return title
-  return urlParts(url)?.host || 'Новая вкладка'
+  return internalPage(url)?.name ?? (urlParts(url)?.host || 'Новая вкладка')
 }
 
 const SCHEME_RE = /^[a-z][a-z\d+.-]*:/i

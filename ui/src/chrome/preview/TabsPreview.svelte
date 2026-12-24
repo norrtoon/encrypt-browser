@@ -132,6 +132,9 @@
       <button type="button" role="radio" aria-checked={current === 'loading'} onclick={() => useScenario('loading')}
         >Загрузка</button
       >
+      <button type="button" role="radio" aria-checked={current === 'settings'} onclick={() => useScenario('settings')}
+        >Настройки</button
+      >
     </div>
 
     <div class="swatches" role="radiogroup" aria-label="Палитра">

@@ -2,11 +2,12 @@
   /*
    * Значок сайта: favicon страницы. Если его нет или он не загрузился — запасной вариант:
    * буква домена на плашке цвета сайта, или глобус, если цвета нет.
+   * У страниц самого браузера значок свой.
    * Цвет плашки — данные страницы (siteColor), цвет буквы подбирается под контраст.
    */
   import Icon from './Icon.svelte'
   import { inkOn } from './siteColor'
-  import { urlParts } from './url'
+  import { internalPage, urlParts } from './url'
 
   let {
     url,
@@ -19,12 +20,15 @@
   let failed = $state<string | null>(null)
 
   const letter = $derived((urlParts(url)?.host ?? '').replace(/[^\p{L}\p{N}]/gu, '').charAt(0).toUpperCase())
+  const internal = $derived(internalPage(url))
   const onColor = $derived(inkOn(color))
 </script>
 
 <span class="favicon" aria-hidden="true">
   {#if loading}
     <span class="spinner"></span>
+  {:else if internal}
+    <Icon name={internal.icon} />
   {:else if icon && icon !== failed}
     <img src={icon} alt="" width="16" height="16" draggable="false" onerror={() => (failed = icon)} />
   {:else if color && letter}

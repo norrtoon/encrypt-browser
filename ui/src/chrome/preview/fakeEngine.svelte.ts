@@ -134,7 +134,7 @@ const fromSite = (host: string, patch: Partial<TabData> = {}): TabData => {
   return blankTab({ url: `https://${s.host}/`, title: s.title, siteColor: s.color, blocked: s.blocked, ...patch })
 }
 
-export type Scenario = 'default' | 'many' | 'loading'
+export type Scenario = 'default' | 'many' | 'loading' | 'settings'
 
 export function scenario(name: Scenario): { tabs: TabData[]; groups: TabGroup[]; activeIndex: number } {
   const groups: TabGroup[] = [{ id: 'work', title: 'Работа', collapsed: false }]
@@ -157,5 +157,6 @@ export function scenario(name: Scenario): { tabs: TabData[]; groups: TabGroup[];
   if (name === 'loading') {
     for (const t of tabs.slice(4, 7)) t.loading = true
   }
+  if (name === 'settings') tabs.splice(4, 0, blankTab({ url: 'encrypt://settings', title: 'Настройки' }))
   return { tabs, groups, activeIndex: 4 }
 }
