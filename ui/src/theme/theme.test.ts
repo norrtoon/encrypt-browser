@@ -11,6 +11,7 @@ import {
   schemeToTokens,
   type ResolvedMode,
 } from './palette'
+import { themeFromQuery } from './query'
 import { DEFAULT_THEME, tokensFor, type ThemeSettings } from './theme'
 
 const MODES: ResolvedMode[] = ['dark', 'light']
@@ -102,6 +103,38 @@ describe('свой акцент', () => {
       const ai = rgbToOklch(computeScheme({ accent: hex }, 'dark').ai.fill)
       expect(hueDistance(ai.h, accent.h), hex).toBeGreaterThanOrEqual(AI_MIN_HUE_DISTANCE - 5)
     }
+  })
+})
+
+describe('приватное окно', () => {
+  const PRIVATE: ThemeSettings = { ...DEFAULT_THEME, privateWindow: true }
+
+  test('держит контраст во всех палитрах и на своих акцентах', () => {
+    const inputs = [...PALETTES, ...customAccents.map((accent) => ({ accent }))]
+    const bad = inputs.flatMap((p) =>
+      auditScheme(computeScheme({ ...p, privateWindow: true }, 'dark'))
+        .filter((c) => !c.pass)
+        .map((c) => `${p.accent} ${c.pair} ${c.ratio}`),
+    )
+    expect(bad).toEqual([])
+  })
+
+  test('одинаково в светлой и тёмной теме, панель непрозрачная', () => {
+    expect(tokensFor(PRIVATE, 'light')).toEqual(tokensFor(PRIVATE, 'dark'))
+    expect(tokensFor(PRIVATE, 'dark')['--panel']).toBe(tokensFor(PRIVATE, 'dark')['--surface'])
+  })
+
+  test('насыщенность панели далека от обычной, даже у серого акцента', () => {
+    for (const s of [...PALETTES.map((p) => ({ palette: p.id })), { customAccent: '#808080' }]) {
+      const surface = (privateWindow: boolean) =>
+        rgbToOklch(parseHex(tokensFor({ ...DEFAULT_THEME, ...s, transparency: false, privateWindow }, 'dark')['--surface'])).c
+      expect(surface(true) - surface(false)).toBeGreaterThan(0.03)
+    }
+  })
+
+  test('приходит в адресе', () => {
+    expect(themeFromQuery('?mode=light&private=1').privateWindow).toBe(true)
+    expect(themeFromQuery('?mode=light').privateWindow).toBeUndefined()
   })
 })
 

@@ -18,6 +18,7 @@ export function themeFromQuery(search: string): Partial<ThemeSettings> {
   const accent = params.get('accent')
   if (accent && isHex(accent)) out.customAccent = accent.startsWith('#') ? accent : `#${accent}`
   if (params.get('tint') === '0') out.siteTint = false
+  if (params.get('private') === '1') out.privateWindow = true
   if (params.get('power') === 'saving') out.powerSaving = true
   return out
 }

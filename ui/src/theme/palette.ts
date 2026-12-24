@@ -72,6 +72,7 @@ export const AI_CANDIDATES: readonly { name: string; seed: Oklch }[] = [
 export const AI_MIN_HUE_DISTANCE = 60
 /** Ниже этой хромы акцент почти серый, и его тон ничего не значит. */
 const ACHROMATIC = 0.04
+const BRAND_HUE = 293
 
 const STATUS_SEEDS = {
   success: { l: 0.7, c: 0.17, h: 150 },
@@ -124,6 +125,35 @@ export interface Neutrals {
   /** Цвет, которым затемняют/высветляют фон при наведении (накладывается с альфой). */
   stateLayer: Rgb
   shadow: Rgb
+}
+
+/**
+ * Приватное окно: тёмное в любой теме, а нейтральные цвета заметно окрашены тоном акцента.
+ * Обычное окно таким не бывает, даже когда панель окрашена под сайт.
+ */
+const PRIVATE_SURFACES = {
+  bg: { l: 0.2, c: 0.035 },
+  surface: { l: 0.3, c: 0.085 },
+  raised: { l: 0.39, c: 0.095 },
+  overlay: { l: 0.34, c: 0.08 },
+}
+
+function privateNeutrals(hue: number): Neutrals {
+  const n = (l: number, c: number): Rgb => oklchToRgb({ l, c, h: hue })
+  const at = (key: keyof typeof PRIVATE_SURFACES) => n(PRIVATE_SURFACES[key].l, PRIVATE_SURFACES[key].c)
+  const surfaces = { bg: at('bg'), surface: at('surface'), raised: at('raised'), overlay: at('overlay') }
+  const all = Object.values(surfaces)
+  const text = (l: number, target: number) => oklchToRgb(solveLightness({ l, c: 0.02, h: hue }, all, target, 1))
+  return {
+    ...surfaces,
+    border: n(0.46, 0.08),
+    borderStrong: n(0.56, 0.08),
+    text: text(0.96, AAA),
+    textSecondary: text(0.5, AAA),
+    textMuted: text(0.4, AA),
+    stateLayer: WHITE,
+    shadow: n(0.06, 0.02),
+  }
 }
 
 function neutrals(mode: ResolvedMode, hue: number): Neutrals {
@@ -229,6 +259,8 @@ export interface SchemeInput {
   accent2?: string
   /** Заливка акцента — ровно accent, без подгонки под контраст. */
   exactAccent?: boolean
+  /** Приватное окно: всегда тёмная схема своих тонов. */
+  privateWindow?: boolean
 }
 
 export interface Scheme {
@@ -257,9 +289,12 @@ export function chooseAiSeed(accent: Oklch): { name: string; seed: Oklch; shifte
   return { ...pick, shifted: pick !== first }
 }
 
-export function computeScheme(input: SchemeInput, mode: ResolvedMode): Scheme {
+export function computeScheme(input: SchemeInput, wanted: ResolvedMode): Scheme {
+  const mode = input.privateWindow ? 'dark' : wanted
   const accentLch = rgbToOklch(parseHex(input.accent))
-  const n = neutrals(mode, accentLch.h)
+  // У серого акцента тона нет: приватное окно берёт фирменный.
+  const privateHue = accentLch.c < ACHROMATIC ? BRAND_HUE : accentLch.h
+  const n = input.privateWindow ? privateNeutrals(privateHue) : neutrals(mode, accentLch.h)
   const accent = deriveRole(accentLch, n, mode, input.exactAccent ?? false)
 
   const accent2Seed = input.accent2
