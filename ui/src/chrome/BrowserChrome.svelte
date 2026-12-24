@@ -23,6 +23,7 @@
     sidebarCollapsed,
     aiPanelOpen = false,
     fullscreen = false,
+    privateWindow = false,
     actions,
     nav: slots = {},
     page,
@@ -35,6 +36,8 @@
     aiPanelOpen?: boolean
     /** Окно во весь экран: место под «светофор» не нужно. */
     fullscreen?: boolean
+    /** Приватное окно: пометка и штриховка полосы. Цвета ставит тема (`privateWindow`). */
+    privateWindow?: boolean
     actions: ChromeActions
     nav?: NavSlots
     page?: Snippet
@@ -72,7 +75,7 @@
 
 <div class="chrome {layout}" bind:clientWidth={width}>
   {#if layout === 'horizontal'}
-    <header class="toolbar">
+    <header class="toolbar" class:private={privateWindow}>
       <SiteTint color={active?.siteColor ?? null} />
       <div class="toolbar-content">
         <TabStrip
@@ -81,6 +84,7 @@
           {activeId}
           {aiPanelOpen}
           trafficLights={!fullscreen}
+          {privateWindow}
           onselect={actions.onselect}
           onclose={actions.onclose}
           onadd={actions.onadd}
@@ -96,6 +100,7 @@
         <NavBar
           bind:this={nav}
           tab={active}
+          {privateWindow}
           onback={actions.onback}
           onforward={actions.onforward}
           onreload={actions.onreload}
@@ -183,6 +188,16 @@
 
   .toolbar {
     border-bottom: 1px solid var(--border);
+  }
+
+  /* Штриховка: приватное окно узнают и без цвета. Гаснет к адресной строке. */
+  .private::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(135deg, var(--fill-hover) 0 6px, transparent 6px 14px);
+    mask-image: linear-gradient(to bottom, black 30%, transparent 75%);
+    pointer-events: none;
   }
 
   .side {

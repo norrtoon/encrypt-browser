@@ -7,6 +7,7 @@
 
   let {
     tab,
+    privateWindow = false,
     onback,
     onforward,
     onreload,
@@ -15,10 +16,12 @@
     onbookmark,
     onblocker,
     prompt,
+    find,
     marks,
     tools,
   }: NavSlots & {
     tab: TabData | null
+    privateWindow?: boolean
     onback: () => void
     onforward: () => void
     onreload: () => void
@@ -44,7 +47,7 @@
   }
 </script>
 
-<div class="nav">
+<div class="nav" class:finding={find} class:asking={prompt}>
   <IconButton icon="back" label="Назад" disabled={!tab?.canGoBack} onclick={onback} />
   <IconButton icon="forward" label="Вперёд" disabled={!tab?.canGoForward} onclick={onforward} />
   {#if tab?.loading}
@@ -63,23 +66,30 @@
       <AddressBar bind:this={address} url={tab?.url ?? ''} {onnavigate}>
         {#snippet trailing()}
           {@render marks?.()}
-          {#if tab?.url && onblocker}
-            <BlockerBadge count={tab.blocked} onclick={onblocker} />
-          {/if}
-          {#if tab?.url && onbookmark && !internalPage(tab.url)}
-            <IconButton
-              icon="star"
-              size={24}
-              tone="accent"
-              label={tab.bookmarked ? 'Убрать из закладок' : 'Добавить в закладки'}
-              pressed={tab.bookmarked}
-              onclick={onbookmark}
-            />
-          {/if}
+          <span class="extras">
+            {#if tab?.url && onblocker}
+              <BlockerBadge count={tab.blocked} onclick={onblocker} />
+            {/if}
+            {#if tab?.url && onbookmark && !internalPage(tab.url)}
+              <IconButton
+                icon="star"
+                size={24}
+                tone="accent"
+                label={tab.bookmarked
+                  ? 'Убрать из закладок'
+                  : privateWindow
+                    ? 'Добавить в закладки. Закладка останется и после закрытия окна'
+                    : 'Добавить в закладки'}
+                pressed={tab.bookmarked}
+                onclick={onbookmark}
+              />
+            {/if}
+          </span>
         {/snippet}
       </AddressBar>
     {/key}
   </div>
+  {#if find}<div class="find">{@render find()}</div>{/if}
   {@render tools?.()}
 </div>
 
@@ -97,6 +107,21 @@
     flex: 1;
     min-width: 0;
     margin: 0 var(--space-1) 0 var(--space-2);
+  }
+
+  .extras {
+    display: contents;
+  }
+
+  /* Во время поиска видно, на каком сайте ищут: сначала сжимается поле поиска. */
+  .finding .address-wrap {
+    min-width: 230px;
+  }
+
+  .find {
+    flex: 0 1 340px;
+    min-width: 224px;
+    margin-right: var(--space-1);
   }
 
   /* Поверх адреса, того же размера: полоса не меняет высоту. */
@@ -120,6 +145,24 @@
 
     .prompt {
       inset: 5px var(--space-2);
+    }
+
+    /* Запрос закрыл бы поле поиска: оно ждёт ответа, ввод вслепую не идёт. */
+    .asking .find {
+      visibility: hidden;
+    }
+  }
+
+  /* Совсем узко: на время поиска кнопки уступают место, домен остаётся. */
+  @container chrome (max-width: 640px) {
+    .finding > :global(:not(.address-wrap, .find)),
+    .finding .extras {
+      display: none;
+    }
+
+    .finding .address-wrap {
+      min-width: 152px;
+      margin-left: 0;
     }
   }
 </style>
