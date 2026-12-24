@@ -35,6 +35,8 @@ export interface ThemeSettings {
   siteTint: boolean
   /** Режим экономии: без свечения и прозрачности. Включает ядро (батарея, «Энергосбережение»). */
   powerSaving: boolean
+  /** Приватное окно: тёмное в любой теме, без окраски под сайт и прозрачности. Ставит ядро. */
+  privateWindow: boolean
 }
 
 export interface ThemeState extends ThemeSettings {
@@ -49,6 +51,7 @@ export const DEFAULT_THEME: Readonly<ThemeSettings> = {
   transparency: true,
   siteTint: true,
   powerSaving: false,
+  privateWindow: false,
 }
 
 /** Классы флагов на <html>, для стилей, которым нужно знать режим. */
@@ -67,16 +70,26 @@ let appliedKeys: string[] = []
 const listeners = new Set<Listener>()
 
 /** Входные цвета схемы для настроек: свой акцент или готовая палитра. */
-export function schemeInput(s: Pick<ThemeSettings, 'palette' | 'customAccent'>): SchemeInput {
-  if (s.customAccent) return { accent: s.customAccent }
+export function schemeInput(
+  s: Pick<ThemeSettings, 'palette' | 'customAccent'> & { privateWindow?: boolean },
+): SchemeInput {
+  const { privateWindow } = s
+  if (s.customAccent) return { accent: s.customAccent, privateWindow }
   const preset = PALETTES.find((p) => p.id === s.palette) ?? PALETTES[0]
-  return { accent: preset.accent, accent2: preset.accent2, exactAccent: preset.exactAccent }
+  return { accent: preset.accent, accent2: preset.accent2, exactAccent: preset.exactAccent, privateWindow }
 }
 
 /** Токены для любых настроек и режима, без применения. Нужны превью и тестам. */
 export function tokensFor(s: ThemeSettings, mode: ResolvedMode): Tokens {
-  return schemeToTokens(computeScheme(schemeInput(s), mode), s)
+  return schemeToTokens(computeScheme(schemeInput(s), mode), flags(s))
 }
+
+/** Окраска под сайт и прозрачность стёрли бы вид приватного окна. */
+const flags = (s: ThemeSettings) => ({
+  transparency: s.transparency && !s.privateWindow,
+  powerSaving: s.powerSaving,
+  siteTint: s.siteTint && !s.privateWindow,
+})
 
 function prefersDark(): boolean {
   return typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)').matches : true
@@ -103,9 +116,10 @@ function syncSystemListener() {
 }
 
 function apply() {
-  const resolvedMode = resolveMode(settings.mode)
+  const { transparency, powerSaving, siteTint } = flags(settings)
+  const resolvedMode = settings.privateWindow ? 'dark' : resolveMode(settings.mode)
   const scheme = computeScheme(schemeInput(settings), resolvedMode)
-  const tokens = schemeToTokens(scheme, settings)
+  const tokens = schemeToTokens(scheme, { transparency, powerSaving })
 
   const root = document.documentElement
   const keys = Object.keys(tokens) as (keyof Tokens)[]
@@ -115,9 +129,9 @@ function apply() {
 
   root.dataset.mode = resolvedMode
   root.style.colorScheme = resolvedMode
-  root.classList.toggle(THEME_CLASSES.noTransparency, !settings.transparency || settings.powerSaving)
-  root.classList.toggle(THEME_CLASSES.siteTint, settings.siteTint)
-  root.classList.toggle(THEME_CLASSES.powerSaving, settings.powerSaving)
+  root.classList.toggle(THEME_CLASSES.noTransparency, !transparency || powerSaving)
+  root.classList.toggle(THEME_CLASSES.siteTint, siteTint)
+  root.classList.toggle(THEME_CLASSES.powerSaving, powerSaving)
 
   state = { ...settings, resolvedMode, scheme }
   for (const listener of listeners) listener(state)

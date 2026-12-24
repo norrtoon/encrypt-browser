@@ -87,7 +87,7 @@ pub struct ImportedTab {
     pub group: Option<usize>,
 }
 
-/// Группа вкладок (Chrome / Edge / Brave).
+/// Группа вкладок (Chrome / Edge / Brave / Safari).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportedTabGroup {
     /// Название; пустая строка, если его не задали.
@@ -153,6 +153,8 @@ pub struct ImportedProfileData {
 pub enum SessionProblem {
     /// Браузер хранит вкладки зашифрованными.
     Encrypted,
-    /// Файл повреждён или недоступен; текст ошибки для журнала.
+    /// Система не пускает к файлу вкладок.
+    AccessDenied,
+    /// Файл повреждён или не читается; текст ошибки для журнала.
     Unreadable(String),
 }

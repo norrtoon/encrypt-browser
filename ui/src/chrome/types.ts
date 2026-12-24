@@ -48,6 +48,8 @@ export interface NavSlots {
   prompt?: Snippet
   /** Внутри адресной строки, перед её кнопками. */
   marks?: Snippet
+  /** Между адресом и кнопками справа: поиск по странице. Адрес остаётся виден. */
+  find?: Snippet
   /** Справа от адресной строки. */
   tools?: Snippet
 }

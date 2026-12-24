@@ -7,10 +7,11 @@ import '../theme/theme.css'
 import { themeFromQuery } from '../theme/query'
 import { initTheme } from '../theme/theme'
 import NewTab from './NewTab.svelte'
+import PrivateNewTab from './PrivateNewTab.svelte'
 
 // Тема — из параметров адреса, которые передаёт ядро.
-initTheme(themeFromQuery(location.search))
+const { privateWindow } = initTheme(themeFromQuery(location.search))
 
 const target = document.getElementById('app')
 if (!target) throw new Error('#app not found')
-mount(NewTab, { target })
+mount(privateWindow ? PrivateNewTab : NewTab, { target })

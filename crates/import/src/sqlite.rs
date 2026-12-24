@@ -23,13 +23,31 @@ pub(crate) struct SqliteCopy {
 
 impl SqliteCopy {
     pub(crate) fn open(path: &Path) -> Result<Self> {
+        Self::open_limited(path, u64::MAX)
+    }
+
+    /// Как [`SqliteCopy::open`], но база и её WAL — не больше `max_bytes` каждый.
+    pub(crate) fn open_limited(path: &Path, max_bytes: u64) -> Result<Self> {
+        let check_size = |file: &Path| {
+            let size = fs::metadata(file)
+                .map_err(|e| ImportError::io(file, e))?
+                .len();
+            if size > max_bytes {
+                return Err(ImportError::format(file, "file is too large"));
+            }
+            Ok(())
+        };
         // Сначала проверяем оригинал, чтобы ошибка «нет файла» указывала на него.
-        fs::metadata(path).map_err(|e| ImportError::io(path, e))?;
+        check_size(path)?;
 
         let dir = tempfile::Builder::new()
             .prefix("encrypt-import-")
             .tempdir()
-            .map_err(|e| ImportError::io(path, e))?;
+            // Своя временная папка: это не отказ в доступе к данным браузера.
+            .map_err(|source| ImportError::Io {
+                path: std::env::temp_dir(),
+                source,
+            })?;
         let copy = dir.path().join("db.sqlite");
         fs::copy(path, &copy).map_err(|e| ImportError::io(path, e))?;
 
@@ -37,6 +55,7 @@ impl SqliteCopy {
         // восстановит индекс WAL сам. Старый -journal (rollback) тоже не нужен.
         let wal = sidecar(path, "-wal");
         if wal.exists() {
+            check_size(&wal)?;
             fs::copy(&wal, sidecar(&copy, "-wal")).map_err(|e| ImportError::io(&wal, e))?;
         }
 
@@ -66,7 +85,7 @@ impl std::fmt::Debug for SqliteCopy {
     }
 }
 
-fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
     PathBuf::from(name)

@@ -5,10 +5,12 @@
 //! - Chrome / Edge / Brave: `Bookmarks` (JSON), `History` (SQLite), открытые вкладки
 //!   `Sessions/Session_*` (SNSS) — [`chromium`];
 //! - Firefox: `places.sqlite`, сессии mozLz4 — [`firefox`];
+//! - Safari: только открытые вкладки, `SafariTabs.db` и `LastSession.plist` — [`safari`];
 //! - поиск профилей по переданному корню — [`profiles`].
 //!
 //! SQLite-базы браузеров читаются через временную копию, открытую только на чтение.
 
+mod bplist;
 mod error;
 mod model;
 mod snss;
@@ -18,6 +20,7 @@ mod url;
 pub mod chromium;
 pub mod firefox;
 pub mod profiles;
+pub mod safari;
 pub mod time;
 
 pub use error::{ImportError, Result};

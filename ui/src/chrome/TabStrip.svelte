@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
+  import Icon from './Icon.svelte'
   import IconButton from './IconButton.svelte'
   import { handleTabKey } from './keyboard'
   import { ghostOut, playFlip, snapshot } from './motion'
@@ -12,6 +13,7 @@
     activeId,
     aiPanelOpen = false,
     trafficLights = true,
+    privateWindow = false,
     onselect,
     onclose,
     onadd,
@@ -29,6 +31,7 @@
     aiPanelOpen?: boolean
     /** Оставить место под кнопки окна macOS (в полноэкранном режиме их нет). */
     trafficLights?: boolean
+    privateWindow?: boolean
     onselect: (id: string, options?: { keepFocus?: boolean }) => void
     onclose: (id: string) => void
     onadd: () => void
@@ -159,7 +162,7 @@
 <div
   class="strip"
   role="group"
-  aria-label="Полоса вкладок"
+  aria-label={privateWindow ? 'Полоса вкладок, приватное окно' : 'Полоса вкладок'}
   bind:this={strip}
   class:frozen={frozenWidth !== null}
   style:--tab-frozen={frozenWidth !== null ? `${frozenWidth}px` : null}
@@ -167,6 +170,12 @@
 >
   <!-- Место под «светофор» macOS -->
   <div class="traffic-space" class:none={!trafficLights}></div>
+
+  {#if privateWindow}
+    <span class="private" title="Приватное окно">
+      <Icon name="mask" /><span class="private-name">Приватное окно</span>
+    </span>
+  {/if}
 
   <div class="tabs" role="tablist" aria-label="Вкладки" aria-orientation="horizontal">
     {#if pinned.length}
@@ -235,7 +244,7 @@
     -webkit-app-region: drag;
   }
 
-  .strip > :global(*:not(.traffic-space, .drag-space)) {
+  .strip > :global(*:not(.traffic-space, .drag-space, .private)) {
     -webkit-app-region: no-drag;
   }
 
@@ -247,6 +256,23 @@
 
   .strip .traffic-space.none {
     width: var(--space-1);
+  }
+
+  .private {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-1);
+    height: 24px;
+    margin-right: var(--space-1);
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-full);
+    background: var(--text);
+    color: var(--bg);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+    white-space: nowrap;
+    user-select: none;
   }
 
   .drag-space {
@@ -331,6 +357,12 @@
 
     .traffic-space {
       width: 72px;
+    }
+
+    /* Остаётся значок; подпись по-прежнему читает VoiceOver. */
+    .private-name {
+      position: absolute;
+      clip-path: inset(50%);
     }
   }
 
