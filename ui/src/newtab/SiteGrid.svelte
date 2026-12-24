@@ -1,18 +1,27 @@
 <script lang="ts">
   /* Сетка частых сайтов: до 8 плиток, добавить / изменить / удалить. */
+  import { tick } from 'svelte'
   import Icon from '../chrome/Icon.svelte'
   import { dismiss } from './dismiss'
   import SiteDialog from './SiteDialog.svelte'
-  import { DEFAULT_SITES, gridColumns, hostOf, inkOn, letterOf, MAX_SITES, newSiteId, tileColor, type Site } from './sites'
+  import { DEFAULT_SITES, gridColumns, hostOf, inkOn, isDefaultSites, letterOf, MAX_SITES, newSiteId, tileColor, type Site } from './sites'
 
   let { sites, onchange }: { sites: Site[]; onchange: (sites: Site[]) => void } = $props()
 
   let menuFor = $state<string | null>(null)
   let editing = $state<{ site: Site | null } | null>(null)
+  /** Набор до возврата к начальному: пока страница открыта, его можно вернуть. */
+  let replaced = $state.raw<Site[] | null>(null)
+  let undoButton = $state<HTMLButtonElement>()
+
+  function change(next: Site[]) {
+    replaced = null
+    onchange(next)
+  }
 
   function remove(id: string) {
     menuFor = null
-    onchange(sites.filter((s) => s.id !== id))
+    change(sites.filter((s) => s.id !== id))
   }
 
   function save(title: string, url: string) {
@@ -20,14 +29,20 @@
     if (target) {
       // Сменился адрес — цвет плитки рассчитаем заново.
       const color = url === target.url ? target.color : null
-      onchange(sites.map((s) => (s.id === target.id ? { ...s, title, url, color } : s)))
+      change(sites.map((s) => (s.id === target.id ? { ...s, title, url, color } : s)))
     } else {
-      onchange([...sites, { id: newSiteId(), title, url, color: null }].slice(0, MAX_SITES))
+      change([...sites, { id: newSiteId(), title, url, color: null }].slice(0, MAX_SITES))
     }
   }
 
   function restoreDefaults() {
-    onchange(DEFAULT_SITES.map((s) => ({ ...s })))
+    menuFor = null
+    const before = sites
+    change(DEFAULT_SITES.map((s) => ({ ...s })))
+    if (before.length === 0) return
+    replaced = before
+    // Кнопка меню исчезла вместе с плиткой: фокус уходит на «Отменить».
+    void tick().then(() => undoButton?.focus())
   }
 </script>
 
@@ -38,7 +53,7 @@
       <div class="empty-actions">
         <button type="button" class="link" onclick={() => (editing = { site: null })}>Добавить сайт</button>
         <span aria-hidden="true">·</span>
-        <button type="button" class="link" onclick={restoreDefaults}>Вернуть набор по умолчанию</button>
+        <button type="button" class="link" onclick={restoreDefaults}>Вернуть начальный набор</button>
       </div>
     </div>
   {:else}
@@ -73,6 +88,9 @@
                 }}>Изменить</button
               >
               <button type="button" role="menuitem" class="danger" onclick={() => remove(site.id)}>Удалить</button>
+              {#if !isDefaultSites(sites)}
+                <button type="button" role="menuitem" class="all" onclick={restoreDefaults}>Вернуть начальный набор</button>
+              {/if}
             </div>
           {/if}
         </li>
@@ -87,6 +105,12 @@
       {/if}
     </ul>
   {/if}
+  <p class="restored" role="status">
+    {#if replaced}
+      Возвращён начальный набор сайтов.
+      <button type="button" class="link" bind:this={undoButton} onclick={() => change(replaced!)}>Отменить</button>
+    {/if}
+  </p>
 </section>
 
 {#if editing}
@@ -101,6 +125,7 @@
 
 <style>
   .sites {
+    position: relative;
     width: 100%;
   }
 
@@ -262,6 +287,33 @@
 
   .menu .danger {
     color: var(--danger-text);
+  }
+
+  /* Касается всего набора, а не одной плитки: отделено чертой. */
+  .menu .all {
+    position: relative;
+    margin-top: 9px;
+    white-space: nowrap;
+  }
+
+  .menu .all::before {
+    content: '';
+    position: absolute;
+    top: -5px;
+    right: 0;
+    left: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  /* Вне потока: появление строки не сдвигает плитки. */
+  .restored {
+    position: absolute;
+    top: calc(100% + var(--space-3));
+    right: 0;
+    left: 0;
+    margin: 0;
+    color: var(--text-secondary);
+    text-align: center;
   }
 
   .empty {

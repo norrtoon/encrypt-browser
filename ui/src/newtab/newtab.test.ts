@@ -6,7 +6,7 @@ import { AA, computeScheme, PALETTES, type ResolvedMode } from '../theme/palette
 import { destination, engineById, engineChoices, engineFromQuery, ENGINES, searchUrl } from './engines'
 import { resolveInput } from './input'
 import { DEFAULT_VIEW, parseSettings, viewFromQuery, withView } from './settings'
-import { colorFromHost, DEFAULT_SITES, gridColumns, inkOn, letterOf, MAX_SITES, titleFromUrl } from './sites'
+import { colorFromHost, DEFAULT_SITES, gridColumns, inkOn, isDefaultSites, letterOf, MAX_SITES, titleFromUrl } from './sites'
 import { GRADIENT_SPOTS, gradientContrast, MIN_VEIL, statsFromPixels, veilAlpha } from './wallpaper'
 
 const MODES: ResolvedMode[] = ['dark', 'light']
@@ -147,6 +147,14 @@ describe('сайты', () => {
   test('по умолчанию 4 сайта, обои «Сияние»', () => {
     expect(DEFAULT_SITES.map((s) => s.title)).toEqual(['YouTube', 'GitHub', 'Gmail', 'Reddit'])
     expect(DEFAULT_VIEW).toEqual({ wallpaper: 'aurora', showSites: true })
+  })
+
+  test('начальный набор узнаётся по названиям, адресам и порядку', () => {
+    const copy = DEFAULT_SITES.map((s) => ({ ...s, id: 'другой' }))
+    expect(isDefaultSites(copy)).toBe(true)
+    expect(isDefaultSites(copy.toReversed())).toBe(false)
+    expect(isDefaultSites(copy.slice(1))).toBe(false)
+    expect(isDefaultSites([{ ...copy[0], title: 'Видео' }, ...copy.slice(1)])).toBe(false)
   })
 
   test('сетка: один ряд до 5 плиток, дальше два ровных ряда', () => {

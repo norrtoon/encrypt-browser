@@ -22,6 +22,14 @@ export const DEFAULT_SITES: readonly Site[] = [
   { id: 'reddit', title: 'Reddit', url: 'https://www.reddit.com/', color: '#ff4500' },
 ]
 
+/** Набор тот же, что по умолчанию: возвращать нечего. */
+export function isDefaultSites(sites: readonly Site[]): boolean {
+  return (
+    sites.length === DEFAULT_SITES.length &&
+    sites.every((s, i) => s.title === DEFAULT_SITES[i].title && s.url === DEFAULT_SITES[i].url)
+  )
+}
+
 export function hostOf(url: string): string {
   try {
     return new URL(url).host.replace(/^www\./, '')
