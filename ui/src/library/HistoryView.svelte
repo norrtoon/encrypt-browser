@@ -65,6 +65,10 @@
   <button type="button" class="btn" onclick={() => (clearing = clock())}>Очистить…</button>
 </div>
 
+{#if data.failed}
+  <p class="failed" role="alert">Удалить не получилось, записи остались. Проверьте, есть ли место на диске, и попробуйте ещё раз.</p>
+{/if}
+
 {#if items.length}
   <div class="list">
     <VirtualList
@@ -181,6 +185,12 @@
     color: var(--text-muted);
     font-size: var(--text-sm);
     font-variant-numeric: tabular-nums;
+  }
+
+  .failed {
+    margin: 0 0 var(--space-3);
+    color: var(--danger-text);
+    text-wrap: pretty;
   }
 
   .note {

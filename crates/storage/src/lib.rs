@@ -10,4 +10,4 @@ pub mod settings;
 #[cfg(test)]
 mod test_profile;
 
-pub use db::{FILE_NAME, Storage};
+pub use db::{FILE_NAME, NotErased, Storage};

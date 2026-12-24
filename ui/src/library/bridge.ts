@@ -34,6 +34,8 @@ export type HistoryEvent =
       next: Place | null
     }
   | { type: 'Counted'; request: number; count: number }
+  /** Удалить не вышло, записи остались. */
+  | { type: 'NotRemoved' }
   | { type: 'Removed'; what: Removed }
 
 declare global {
@@ -58,6 +60,7 @@ export function createBridge(send: (command: HistoryCommand) => void, show: (dat
   let stale = false
   const counting = new Map<number, (count: number) => void>()
   let request = 0
+  let failed = false
 
   function ask(after: Place | null) {
     asked = { request: ++request, append: after !== null }
@@ -70,7 +73,7 @@ export function createBridge(send: (command: HistoryCommand) => void, show: (dat
     else ask(null)
   }
 
-  const publish = () => show({ entries, more: next !== null })
+  const publish = () => show({ entries, more: next !== null, failed })
 
   const actions: HistoryActions = {
     onopen: (url, { newTab }) => send({ type: 'Open', url, newTab }),
@@ -108,8 +111,12 @@ export function createBridge(send: (command: HistoryCommand) => void, show: (dat
     } else if (event.type === 'Counted') {
       counting.get(event.request)?.(event.count)
       counting.delete(event.request)
+    } else if (event.type === 'NotRemoved') {
+      failed = true
+      publish()
     } else if (event.type === 'Removed') {
       const { what } = event
+      failed = false
       // От промежутка у страницы могли остаться другие посещения за день: список собирает ядро.
       if (what.kind === 'range') return reload()
       entries = entries.filter((entry) =>

@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use encrypt_core::session::without_credentials;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::Storage;
+use crate::{NotErased, Storage};
 
 /// Сколько хранится история.
 pub const KEEP: Duration = Duration::from_secs(365 * 24 * 60 * 60);
@@ -43,6 +43,15 @@ pub struct Entry {
     pub at: i64,
     /// День в часовом поясе компьютера, `2026-12-24`.
     pub day: String,
+}
+
+/// Страница для подсказок адресной строки.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Page {
+    pub url: String,
+    pub title: String,
+    pub visits: u32,
+    pub last_visit: SystemTime,
 }
 
 /// Что показать.
@@ -150,6 +159,13 @@ impl History {
         self.0.read(move |conn| find(conn, &filter), reply);
     }
 
+    /// Страницы, открытые последними, не больше `limit`. Для подсказок: их держат в памяти,
+    /// поэтому слишком длинные адреса пропускаются, а заголовки обрезаются. Ответ приходит в
+    /// потоке базы.
+    pub fn recent(&self, limit: usize, reply: impl FnOnce(Vec<Page>) + Send + 'static) {
+        self.0.read(move |conn| recent(conn, limit), reply);
+    }
+
     /// Считает строки списка, в которых есть посещения за `period`. Ответ приходит в потоке
     /// базы.
     pub fn count(&self, period: Period, reply: impl FnOnce(u64) + Send + 'static) {
@@ -168,9 +184,13 @@ impl History {
     }
 
     /// Удаляет строку списка: все посещения страницы за тот же день. `done` получает адрес
-    /// страницы и время посещения `id`. Здесь и ниже `done` вызывается в потоке базы, когда
-    /// удалённого уже нет и на диске; если удалить не вышло, не вызывается.
-    pub fn remove(&self, id: i64, done: impl FnOnce(String, i64) + Send + 'static) {
+    /// страницы и время посещения `id` или `None`, если его уже нет. Здесь и ниже `done`
+    /// вызывается в потоке базы, когда удалённого нет и на диске.
+    pub fn remove(
+        &self,
+        id: i64,
+        done: impl FnOnce(Result<Option<(String, i64)>, NotErased>) + Send + 'static,
+    ) {
         let erase = move |conn: &Connection| {
             let visit = conn
                 .query_row(
@@ -192,27 +212,31 @@ impl History {
             recount(conn, [page])?;
             Ok(Some((url, at)))
         };
-        self.0.erase(erase, move |removed| {
-            if let Some((url, at)) = removed {
-                done(url, at);
-            }
-        });
+        self.0.erase(erase, done);
     }
 
     /// Удаляет все страницы сайта (`site` из [`Entry`]): с `www.` и без, на любом порту.
     /// Другие поддомены остаются.
-    pub fn remove_site(&self, site: String, done: impl FnOnce() + Send + 'static) {
+    pub fn remove_site(
+        &self,
+        site: String,
+        done: impl FnOnce(Result<(), NotErased>) + Send + 'static,
+    ) {
         self.0.erase(
             move |conn| {
                 conn.execute("DELETE FROM pages WHERE site = ?1", [site])
                     .map(drop)
             },
-            |()| done(),
+            done,
         );
     }
 
     /// Удаляет посещения за `period`; без границ — всю историю.
-    pub fn remove_period(&self, period: Period, done: impl FnOnce() + Send + 'static) {
+    pub fn remove_period(
+        &self,
+        period: Period,
+        done: impl FnOnce(Result<(), NotErased>) + Send + 'static,
+    ) {
         self.0.erase(
             move |conn| match period {
                 Period {
@@ -221,7 +245,7 @@ impl History {
                 } => conn.execute_batch("DELETE FROM visits; DELETE FROM pages"),
                 period => remove_period(conn, period),
             },
-            |()| done(),
+            done,
         );
     }
 
@@ -355,6 +379,23 @@ fn find(conn: &Connection, filter: &Filter) -> rusqlite::Result<Found> {
         found.entries.push(entry(row)?);
     }
     Ok(found)
+}
+
+fn recent(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Page>> {
+    conn.prepare(
+        "SELECT url, substr(title, 1, 200), visits, last_visit FROM pages
+         WHERE length(url) <= 1000 ORDER BY last_visit DESC LIMIT ?1",
+    )?
+    .query_map([limit], |row| {
+        let last_visit = u64::try_from(row.get::<_, i64>(3)?).unwrap_or(0);
+        Ok(Page {
+            url: row.get(0)?,
+            title: row.get(1)?,
+            visits: row.get(2)?,
+            last_visit: SystemTime::UNIX_EPOCH + Duration::from_millis(last_visit),
+        })
+    })?
+    .collect()
 }
 
 fn entry(row: &Row<'_>) -> rusqlite::Result<Entry> {
@@ -597,15 +638,15 @@ mod tests {
         let last = search(&history, filter).entries.remove(0);
         assert_eq!(last.url, "https://b.example/");
         let (removed, answer) = channel();
-        history.remove(last.id, move |url, at| {
-            removed.send((url, at)).expect("receiver");
-        });
-        assert_eq!(answer.recv(), Ok((last.url, last.at)));
+        let again = removed.clone();
+        history.remove(last.id, move |row| removed.send(row).expect("receiver"));
+        assert_eq!(answer.recv(), Ok(Ok(Some((last.url, last.at)))));
         // Второй раз удалять нечего.
-        history.remove(last.id, |_, _| panic!("nothing to remove"));
+        history.remove(last.id, move |row| again.send(row).expect("receiver"));
+        assert_eq!(answer.recv(), Ok(Ok(None)));
         assert_eq!(page(&storage, "https://b.example/").expect("page").1, 4);
         assert_eq!(urls(&history, "").len(), 8);
-        history.remove_site(last.site, || ());
+        history.remove_site(last.site, |_| ());
         assert_eq!(urls(&history, "").len(), 6);
         let second_day = Period {
             from: Some(millis(noon(2))),
@@ -613,14 +654,14 @@ mod tests {
         };
         assert_eq!(count(&history, second_day), 2);
         assert_eq!(count(&history, Period::default()), 6);
-        history.remove_period(second_day, || ());
+        history.remove_period(second_day, |_| ());
         assert_eq!(count(&history, second_day), 0);
         assert_eq!(urls(&history, "").len(), 4);
         assert_eq!(page(&storage, "https://a.example/").expect("page").1, 4);
-        history.remove_site("a.example".to_owned(), || ());
+        history.remove_site("a.example".to_owned(), |_| ());
         assert_eq!(urls(&history, ""), [""; 0]);
         fill();
-        history.remove_period(Period::default(), || ());
+        history.remove_period(Period::default(), |_| ());
         assert_eq!(urls(&history, ""), [""; 0]);
         let left: i64 = storage.read_blocking(|conn| {
             conn.query_row(
@@ -630,6 +671,46 @@ mod tests {
             )
         });
         assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn recent_pages_are_newest_and_bounded() {
+        let storage = Storage::open(None);
+        let history = storage.history();
+        for day in 1..=3 {
+            history.add(visit(&format!("https://{day}.example/"), "", noon(day)));
+        }
+        history.add(visit("https://1.example/", &"ж".repeat(500), noon(4)));
+        let long = format!("https://a.example/{}", "x".repeat(1000));
+        history.add(visit(&long, "", noon(5)));
+        let (reply, answer) = channel();
+        history.recent(2, move |pages| reply.send(pages).expect("receiver"));
+        let pages = answer.recv().expect("reply");
+        let first = Page {
+            url: "https://1.example/".to_owned(),
+            title: "ж".repeat(200),
+            visits: 2,
+            last_visit: noon(4),
+        };
+        assert_eq!(pages.len(), 2);
+        assert_eq!(pages[0], first);
+        assert_eq!(pages[1].url, "https://3.example/");
+    }
+
+    #[test]
+    fn failed_removal_is_reported() {
+        let storage = Storage::open(None);
+        let history = storage.history();
+        history.add(visit("https://a.example/", "", noon(1)));
+        storage.write(|conn| conn.execute_batch("PRAGMA query_only = ON"));
+        // Настройка вступает в силу после транзакции, в которой её задали.
+        assert_eq!(urls(&history, "").len(), 1);
+        let (removed, answer) = channel();
+        history.remove_site("a.example".to_owned(), move |result| {
+            removed.send(result).expect("receiver");
+        });
+        assert_eq!(answer.recv(), Ok(Err(NotErased)));
+        assert_eq!(urls(&history, "").len(), 1);
     }
 
     #[test]
@@ -686,14 +767,14 @@ mod tests {
         };
         assert_eq!(count(""), 3001);
         assert!(on_disk(&profile, "hidden-site"));
-        history.remove_site("hidden-site.example".to_owned(), || ());
+        history.remove_site("hidden-site.example".to_owned(), |_| ());
         assert_eq!(count(""), 2001);
         assert!(!on_disk(&profile, "hidden-site"), "site is still there");
-        history.remove_site("long.example".to_owned(), || ());
+        history.remove_site("long.example".to_owned(), |_| ());
         assert_eq!(count("hidden"), 0);
         assert!(!on_disk(&profile, "hidden"), "long address is still there");
         assert!(on_disk(&profile, "kept.example"));
-        history.remove_period(Period::default(), || ());
+        history.remove_period(Period::default(), |_| ());
         assert_eq!(count(""), 0);
         assert!(!on_disk(&profile, "example"), "history is still there");
         storage.close();

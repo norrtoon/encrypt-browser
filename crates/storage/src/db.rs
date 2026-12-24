@@ -36,10 +36,14 @@ enum Job {
     Write(Write),
     /// Запись, которую нельзя терять: сохраняется сразу.
     WriteNow(Write),
-    /// Удаление: стирает следы и из журнала. Затем вызывает второе, если всё сохранилось.
-    Erase(Write, Box<dyn FnOnce() + Send>),
+    /// Удаление: стирает следы и из журнала. Второму сообщает, сохранилось ли.
+    Erase(Write, Box<dyn FnOnce(bool) + Send>),
     Read(Read),
 }
+
+/// Удалить не вышло: записи остались как были.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotErased;
 
 /// База профиля. Копии ведут к одной и той же базе; последняя закрывает её.
 #[derive(Clone)]
@@ -114,12 +118,11 @@ impl Storage {
         self.send(Job::WriteNow(Box::new(job)));
     }
 
-    /// Удаляет и передаёт результат в `done` в потоке базы. Если удалить не вышло, `done`
-    /// не вызывается.
+    /// Удаляет и передаёт результат в `done` в потоке базы.
     pub(crate) fn erase<T: Send + 'static>(
         &self,
         job: impl FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
-        done: impl FnOnce(T) + Send + 'static,
+        done: impl FnOnce(Result<T, NotErased>) + Send + 'static,
     ) {
         let (result, erased) = channel();
         self.send(Job::Erase(
@@ -127,10 +130,9 @@ impl Storage {
                 let _ = result.send(job(conn)?);
                 Ok(())
             }),
-            Box::new(move || {
-                if let Ok(value) = erased.try_recv() {
-                    done(value);
-                }
+            Box::new(move |saved| {
+                let value = erased.try_recv().ok().filter(|_| saved);
+                done(value.ok_or(NotErased));
             }),
         ));
     }
@@ -225,9 +227,7 @@ fn run(mut base: Base, queue: &Receiver<Job>) {
                 batch.push(write);
                 let saved = base.save(&mut batch);
                 base.empty_journal();
-                if saved {
-                    done();
-                }
+                done(saved);
             }
             Some(Job::Read(read)) => {
                 base.save(&mut batch);

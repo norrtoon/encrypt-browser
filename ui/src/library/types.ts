@@ -34,6 +34,8 @@ export interface HistoryData {
   entries: HistoryEntry[]
   /** Есть записи старше: их попросят через `onmore`, когда до них долистают. */
   more: boolean
+  /** Последнее удаление не вышло. */
+  failed?: boolean
 }
 
 export interface HistoryActions {

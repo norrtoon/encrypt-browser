@@ -89,6 +89,8 @@ pub enum HistoryEvent {
         request: u32,
         count: u64,
     },
+    /// Удалить не вышло, записи остались.
+    NotRemoved,
     /// Записи удалены, здесь или на другой странице истории.
     Removed {
         what: Removed,
