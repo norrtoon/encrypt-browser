@@ -1,35 +1,12 @@
 //! Недавно закрытые вкладки и окна (Cmd+Shift+T). Чистая логика без CEF; хранится только в
-//! памяти, сессии на диске — этап 2.
+//! памяти. Открытые окна на диске — [`crate::session`].
 
 use crate::is_new_tab_url;
+use crate::session::{Bounds, SavedTab};
 use crate::tabs::{Tab, Window, WindowId};
 
 /// Сколько закрытых вкладок и окон помним.
 pub const MAX_CLOSED: usize = 25;
-
-/// Что нужно, чтобы открыть вкладку заново. Историю переходов CEF отдаёт только на
-/// чтение, вернуть её в новую вкладку нельзя (docs/tabs.md).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SavedTab {
-    pub url: String,
-    pub title: String,
-    pub pinned: bool,
-    pub muted: bool,
-}
-
-impl From<&Tab> for SavedTab {
-    fn from(tab: &Tab) -> Self {
-        Self {
-            url: tab.url.clone(),
-            title: tab.title.clone(),
-            pinned: tab.pinned,
-            muted: tab.muted,
-        }
-    }
-}
-
-/// Прямоугольник окна на экране в точках: x, y, ширина, высота.
-pub type Bounds = (i32, i32, i32, i32);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Closed {
@@ -76,7 +53,7 @@ impl ClosedStack {
 
     /// Запоминает закрытое окно целиком, если в нём было что-то кроме новых вкладок.
     pub fn push_window(&mut self, window: &Window, bounds: Option<Bounds>) {
-        if window.tabs().iter().all(|tab| is_new_tab_url(&tab.url)) {
+        if window.private || window.tabs().iter().all(|tab| is_new_tab_url(&tab.url)) {
             return;
         }
         self.push(Closed::Window {
@@ -151,6 +128,16 @@ mod tests {
         stack.push_tab(WindowId(1), 0, &Tab::new(TabId(1), NEW_TAB_URL));
         let mut window = Window::new(WindowId(1));
         window.insert(Tab::new(TabId(1), NEW_TAB_URL), Insert::End, true);
+        stack.push_window(&window, None);
+        assert!(stack.is_empty());
+    }
+
+    #[test]
+    fn private_windows_are_not_remembered() {
+        let mut window = Window::new(WindowId(1));
+        window.private = true;
+        window.insert(tab(1), Insert::End, true);
+        let mut stack = ClosedStack::new();
         stack.push_window(&window, None);
         assert!(stack.is_empty());
     }

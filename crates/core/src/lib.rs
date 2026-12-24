@@ -4,6 +4,7 @@ pub mod closed;
 pub mod icon_color;
 pub mod locale;
 pub mod new_tab;
+pub mod session;
 pub mod site_color;
 pub mod tabs;
 pub mod theme;

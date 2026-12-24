@@ -97,6 +97,10 @@ pub enum Insert {
 #[serde(rename_all = "camelCase")]
 pub struct Window {
     pub id: WindowId,
+    /// Приватное окно: его вкладки не попадают ни в историю, ни в сессию, ни в список
+    /// закрытых. Интерфейса у таких окон ещё нет.
+    #[serde(skip)]
+    pub private: bool,
     tabs: Vec<Tab>,
     active_tab: Option<TabId>,
 }
@@ -105,6 +109,7 @@ impl Window {
     pub const fn new(id: WindowId) -> Self {
         Self {
             id,
+            private: false,
             tabs: Vec::new(),
             active_tab: None,
         }
