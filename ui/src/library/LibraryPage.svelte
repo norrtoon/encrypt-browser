@@ -16,12 +16,15 @@
     data,
     section,
     now = Date.now(),
+    clock = Date.now,
     actions,
   }: {
     data: LibraryData
     section: LibrarySection
     /** Для «Сегодня» и «Вчера». */
     now?: number
+    /** Точное время: промежуток для очистки считается от него. */
+    clock?: () => number
     actions: LibraryActions
   } = $props()
 
@@ -30,6 +33,7 @@
     { id: 'bookmarks', name: 'Закладки', icon: 'star', find: 'Найти в закладках' },
     { id: 'downloads', name: 'Загрузки', icon: 'download', find: 'Найти в загрузках' },
   ]
+  const sections = $derived(SECTIONS.filter((s) => data[s.id]))
   const current = $derived(SECTIONS.find((s) => s.id === section) ?? SECTIONS[0])
 
   let query = $state('')
@@ -61,26 +65,28 @@
           }
         }}
       />
-      <ul>
-        {#each SECTIONS as s (s.id)}
-          <li>
-            <button type="button" aria-current={s.id === section ? 'page' : undefined} onclick={() => show(s.id)}
-              ><Icon name={s.icon} />{s.name}</button
-            >
-          </li>
-        {/each}
-      </ul>
+      {#if sections.length > 1}
+        <ul>
+          {#each sections as s (s.id)}
+            <li>
+              <button type="button" aria-current={s.id === section ? 'page' : undefined} onclick={() => show(s.id)}
+                ><Icon name={s.icon} />{s.name}</button
+              >
+            </li>
+          {/each}
+        </ul>
+      {/if}
     </nav>
 
     <main>
       <div class="content">
         {#if section === 'history'}
           {#key query}
-            <HistoryView data={data.history} searching={query.trim() !== ''} {now} actions={actions.history} />
+            <HistoryView data={data.history} searching={query.trim() !== ''} {now} {clock} actions={actions.history} />
           {/key}
-        {:else if section === 'bookmarks'}
+        {:else if section === 'bookmarks' && data.bookmarks && actions.bookmarks}
           <BookmarksView list={data.bookmarks} {query} actions={actions.bookmarks} />
-        {:else}
+        {:else if section === 'downloads' && data.downloads && actions.downloads}
           <DownloadsView list={data.downloads} {query} actions={actions.downloads} />
         {/if}
       </div>

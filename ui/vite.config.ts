@@ -20,13 +20,14 @@ export default defineConfig({
   plugins: [svelte(), renderBlocking],
   build: {
     rolldownOptions: {
-      // Три страницы: интерфейс браузера (encrypt://ui/), новая вкладка (encrypt://newtab/) и
-      // настройки (encrypt://settings/). Результат: dist/<страница>.html, общие ресурсы в
-      // dist/assets/.
+      // Интерфейс браузера (encrypt://ui/), новая вкладка (encrypt://newtab/), настройки
+      // (encrypt://settings/) и история (encrypt://history/). Результат: dist/<страница>.html,
+      // общие ресурсы в dist/assets/.
       input: {
         index: resolve(import.meta.dirname, 'index.html'),
         newtab: resolve(import.meta.dirname, 'newtab.html'),
         settings: resolve(import.meta.dirname, 'settings.html'),
+        library: resolve(import.meta.dirname, 'library.html'),
       },
     },
   },

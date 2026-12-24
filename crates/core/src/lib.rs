@@ -13,17 +13,53 @@ pub mod theme;
 /// вкладке сайта и моста IPC не получает (docs/tabs.md).
 pub const NEW_TAB_URL: &str = "encrypt://newtab/";
 
-/// Адрес страницы настроек. Открывается вкладкой, у которой свой мост (docs/ipc.md).
-pub const SETTINGS_URL: &str = "encrypt://settings/";
+/// Страница браузера со своим мостом (docs/ipc.md): открывается вкладкой, на сайты эта
+/// вкладка не переходит. Адреса `encrypt://bookmarks` и `encrypt://downloads` отложены для
+/// будущих разделов библиотеки и пока не открываются.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnPage {
+    Settings,
+    History,
+}
+
+impl OwnPage {
+    pub const ALL: [Self; 2] = [Self::Settings, Self::History];
+
+    /// Хост адреса `encrypt://<host>/`.
+    pub fn host(self) -> &'static str {
+        match self {
+            Self::Settings => "settings",
+            Self::History => "history",
+        }
+    }
+
+    /// Адрес для адресной строки, без служебных параметров.
+    pub fn origin(self) -> &'static str {
+        match self {
+            Self::Settings => "encrypt://settings",
+            Self::History => "encrypt://history",
+        }
+    }
+
+    /// Название вкладки, пока страница не загрузилась.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Settings => "Настройки",
+            Self::History => "История",
+        }
+    }
+
+    /// Какая это страница: `encrypt://settings`, с путём или без.
+    pub fn of(url: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|page| has_origin(url, page.origin()))
+    }
+}
 
 /// `true`, если `url` — страница новой вкладки (`encrypt://newtab`, с путём или без).
 pub fn is_new_tab_url(url: &str) -> bool {
     has_origin(url, "encrypt://newtab")
-}
-
-/// `true`, если `url` — страница настроек (`encrypt://settings`, с путём или без).
-pub fn is_settings_url(url: &str) -> bool {
-    has_origin(url, "encrypt://settings")
 }
 
 /// `url` начинается ровно с `origin` и дальше идёт путь, запрос или фрагмент.
@@ -79,7 +115,25 @@ pub fn normalize_user_url(input: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_user_url as n;
+    use super::{OwnPage, normalize_user_url as n};
+
+    #[test]
+    fn own_pages_are_known_by_address() {
+        for page in OwnPage::ALL {
+            assert_eq!(page.origin(), format!("encrypt://{}", page.host()));
+            assert_eq!(OwnPage::of(page.origin()), Some(page));
+            assert_eq!(OwnPage::of(&format!("{}/?a#b", page.origin())), Some(page));
+        }
+        for url in [
+            "encrypt://historyx/",
+            "encrypt://history.evil/",
+            "encrypt://bookmarks/",
+            "encrypt://newtab/",
+            "https://history/",
+        ] {
+            assert_eq!(OwnPage::of(url), None, "{url}");
+        }
+    }
 
     #[test]
     fn keeps_web_urls() {

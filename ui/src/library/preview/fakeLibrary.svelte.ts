@@ -21,6 +21,7 @@ function makeHistory(n: number): HistoryEntry[] {
       id: `h${i}`,
       url: `https://${s.host}/${PATHS[i % PATHS.length]}`,
       title: i % 23 === 5 ? LONG : i % 17 === 3 ? '' : i % 31 === 9 ? 'txt.\u202egpj <b>не разметка</b>' : s.title,
+      site: s.host.replace(/^www\./, ''),
       favicon: null,
       at,
     })
@@ -119,7 +120,7 @@ export class FakeLibrary {
     return out
   }
 
-  readonly actions: LibraryActions = {
+  readonly actions: Required<LibraryActions> = {
     onsection: (section) => (this.section = section),
     history: {
       onopen: (url, { newTab }) => (this.last = `открыть${newTab ? ' в новой вкладке' : ''} ${url}`),
@@ -129,7 +130,7 @@ export class FakeLibrary {
       },
       onmore: () => (this.#loaded += PAGE),
       onremove: (id) => (this.#history = this.#history.filter((e) => e.id !== id)),
-      onremovesite: (host) => (this.#history = this.#history.filter((e) => new URL(e.url).host !== host)),
+      onremovesite: (site) => (this.#history = this.#history.filter((e) => e.site !== site)),
       onremoverange: (range) => {
         const hit = this.#inRange(range)
         this.#history = this.#history.filter((e) => !hit(e))

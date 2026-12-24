@@ -4,13 +4,14 @@
 //! - `encrypt://ui/…` — интерфейс браузера (служебная вьюшка, с мостом IPC);
 //! - `encrypt://newtab/` — страница новой вкладки (`dist/newtab.html`, вкладка сайта, без
 //!   моста), её ресурсы — `encrypt://newtab/assets/…` из общей `dist/assets/`;
-//! - `encrypt://settings/` — страница настроек (`dist/settings.html`, вкладка со своим
-//!   мостом), ресурсы — так же из `assets/`.
+//! - `encrypt://settings/` и `encrypt://history/` — страницы браузера (`dist/settings.html`,
+//!   `dist/library.html`, вкладки со своими мостами), ресурсы — так же из `assets/`.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use cef::*;
+use encrypt_core::OwnPage;
 use encrypt_ipc::{UI_HOST, UI_ORIGIN, UI_SCHEME};
 
 /// Политика безопасности страниц интерфейса: только свои ресурсы, без сети и фреймов.
@@ -26,15 +27,11 @@ const NEW_TAB_CSP: &str = "default-src 'self'; script-src 'self'; \
      connect-src 'none'; object-src 'none'; base-uri 'none'; form-action https:; \
      frame-ancestors 'none'";
 
-/// Политика страницы настроек: только свои ресурсы, никакой сети.
-const SETTINGS_CSP: &str = "default-src 'self'; script-src 'self'; \
+/// Политика страниц со своим мостом: только свои ресурсы, никакой сети.
+const OWN_PAGE_CSP: &str = "default-src 'self'; script-src 'self'; \
      style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; \
      connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; \
      frame-src 'none'; frame-ancestors 'none'";
-
-/// Хост страницы настроек: `encrypt://settings/`.
-const SETTINGS_HOST: &str = "settings";
-const SETTINGS_ORIGIN: &str = "encrypt://settings";
 
 /// Хост страницы новой вкладки: `encrypt://newtab/`.
 const NEW_TAB_HOST: &str = "newtab";
@@ -53,7 +50,7 @@ background:Canvas;color:GrayText;font:15px -apple-system,system-ui,sans-serif}</
 enum Site {
     Ui,
     NewTab,
-    Settings,
+    Own(OwnPage),
 }
 
 /// Регистрирует схему. Вызывается из `App::on_register_custom_schemes` во всех процессах.
@@ -77,11 +74,9 @@ pub fn register(registrar: Option<&mut SchemeRegistrar>) {
 /// Подключает обработчики схемы. Вызывать в главном процессе после `cef::initialize`.
 pub fn install_handlers(ui_dir: PathBuf) {
     let ui_dir = Arc::new(ui_dir);
-    for (host, site) in [
-        (UI_HOST, Site::Ui),
-        (NEW_TAB_HOST, Site::NewTab),
-        (SETTINGS_HOST, Site::Settings),
-    ] {
+    let own = OwnPage::ALL.map(|page| (page.host(), Site::Own(page)));
+    let sites = [(UI_HOST, Site::Ui), (NEW_TAB_HOST, Site::NewTab)];
+    for (host, site) in sites.into_iter().chain(own) {
         let mut factory = UiSchemeFactory::new(ui_dir.clone(), site);
         register_scheme_handler_factory(
             Some(&CefString::from(UI_SCHEME)),
@@ -106,8 +101,12 @@ fn resolve_new_tab(ui_dir: &Path, url: &str) -> Option<PathBuf> {
     resolve_page(ui_dir, url, NEW_TAB_ORIGIN, "newtab.html")
 }
 
-fn resolve_settings(ui_dir: &Path, url: &str) -> Option<PathBuf> {
-    resolve_page(ui_dir, url, SETTINGS_ORIGIN, "settings.html")
+fn resolve_own(ui_dir: &Path, url: &str, page: OwnPage) -> Option<PathBuf> {
+    let file = match page {
+        OwnPage::Settings => "settings.html",
+        OwnPage::History => "library.html",
+    };
+    resolve_page(ui_dir, url, page.origin(), file)
 }
 
 /// Путь файла для `<origin>/<path>`: корень и `index.html` — страница `page`, остальное —
@@ -171,7 +170,7 @@ wrap_scheme_handler_factory! {
             let (file, csp) = match self.site {
                 Site::Ui => (resolve(&self.ui_dir, &url), CSP),
                 Site::NewTab => (resolve_new_tab(&self.ui_dir, &url), NEW_TAB_CSP),
-                Site::Settings => (resolve_settings(&self.ui_dir, &url), SETTINGS_CSP),
+                Site::Own(page) => (resolve_own(&self.ui_dir, &url, page), OWN_PAGE_CSP),
             };
             let (status, mime, body) = match file.as_deref().map(|p| (p, std::fs::read(p))) {
                 Some((path, Ok(body))) => (200, mime_type(path), body),
@@ -314,23 +313,25 @@ mod tests {
     }
 
     #[test]
-    fn resolves_settings_paths() {
+    fn resolves_own_pages() {
         let dir = Path::new("/ui");
-        let page = Some(dir.join("settings.html"));
-        assert_eq!(resolve_settings(dir, "encrypt://settings/?mode=dark"), page);
-        assert_eq!(
-            resolve_settings(dir, "encrypt://settings/assets/a.js"),
-            Some(dir.join("assets/a.js"))
-        );
-        for url in [
-            "encrypt://settings/newtab.html",
-            "encrypt://settings/../index.html",
-            "encrypt://newtab/settings.html",
-            "encrypt://settingsx/",
+        for (page, file) in [
+            (OwnPage::Settings, "settings.html"),
+            (OwnPage::History, "library.html"),
         ] {
-            assert_eq!(resolve_settings(dir, url), None, "{url}");
+            let origin = page.origin();
+            let resolve = |path: &str| resolve_own(dir, &format!("{origin}{path}"), page);
+            assert_eq!(resolve("/?mode=dark"), Some(dir.join(file)));
+            assert_eq!(resolve("/assets/a.js"), Some(dir.join("assets/a.js")));
+            for path in ["/newtab.html", "/../index.html", "x/"] {
+                assert_eq!(resolve(path), None, "{origin}{path}");
+            }
+            assert_eq!(resolve_own(dir, "encrypt://newtab/", page), None);
+            assert_eq!(
+                resolve_new_tab(dir, &format!("encrypt://newtab/{file}")),
+                None
+            );
         }
-        assert_eq!(resolve_new_tab(dir, "encrypt://newtab/settings.html"), None);
     }
 
     #[test]

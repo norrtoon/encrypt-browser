@@ -16,7 +16,7 @@ use encrypt_core::closed::{Closed, ClosedStack};
 use encrypt_core::icon_color::{self, IconColors};
 use encrypt_core::session::{Bounds, SavedTab, SavedWindow};
 use encrypt_core::tabs::{IdGen, Insert, Tab, TabId, Window as TabStrip, WindowId};
-use encrypt_core::{NEW_TAB_URL, is_new_tab_url, is_settings_url};
+use encrypt_core::{NEW_TAB_URL, OwnPage, is_new_tab_url};
 use encrypt_ipc::{COMMAND_MESSAGE, Command, Event, UI_START_URL};
 use encrypt_platform::{macos, macos_hint, macos_window};
 use encrypt_search::{Destination, SearchSettings, destination};
@@ -28,13 +28,14 @@ use crate::Config;
 use crate::ui_url::{DEV_ORIGIN_SWITCH, is_ui_url, origin_of};
 
 mod history;
+mod pages;
 mod session;
 mod settings;
 
-use settings::{Preferences, SettingsClient, new_tab_url};
-pub use settings::{
-    open_settings, search_engine_names, select_search_engine, selected_search_engine,
-};
+use pages::PageClient;
+pub use pages::open_page;
+use settings::{Preferences, new_tab_url};
+pub use settings::{search_engine_names, select_search_engine, selected_search_engine};
 
 /// Стиль окна: Chrome style (по умолчанию в CEF). Вкладки в нём — Alloy, потому что
 /// Chrome-style вьюшка в окне может быть только одна (docs/tabs.md).
@@ -344,13 +345,13 @@ fn active_browser(window: WindowId) -> Option<Browser> {
     state().window(window)?.active_browser()
 }
 
-/// Адрес для адресной строки: на странице новой вкладки строка пустая, у настроек — без
-/// служебных параметров.
+/// Адрес для адресной строки: на странице новой вкладки строка пустая, у страниц браузера —
+/// без служебных параметров.
 fn shown_url(url: &str) -> String {
     if is_new_tab_url(url) {
         String::new()
-    } else if is_settings_url(url) {
-        "encrypt://settings".to_owned()
+    } else if let Some(page) = OwnPage::of(url) {
+        page.origin().to_owned()
     } else {
         url.to_owned()
     }
@@ -545,8 +546,8 @@ fn tab_to_open(url: Option<&str>) -> Tab {
     let url = url.map_or_else(new_tab_url, str::to_owned);
     let title = if is_new_tab_url(&url) {
         "Новая вкладка".to_owned()
-    } else if is_settings_url(&url) {
-        "Настройки".to_owned()
+    } else if let Some(page) = OwnPage::of(&url) {
+        page.title().to_owned()
     } else {
         String::new()
     };
@@ -562,8 +563,8 @@ fn tab_to_restore(saved: SavedTab) -> Tab {
         // Поисковик мог смениться: берём нынешний адрес новой вкладки.
         return tab_to_open(None);
     }
-    if is_settings_url(&saved.url) {
-        return tab_to_open(Some(&settings::settings_url(None)));
+    if let Some(page) = OwnPage::of(&saved.url) {
+        return tab_to_open(Some(&pages::themed_url(page)));
     }
     Tab {
         title: saved.title,
@@ -629,18 +630,21 @@ fn load_tab(id: TabId, restored: bool) {
     // Тема и поисковик в адресе могли устареть, пока вкладка ждала.
     if restored && is_new_tab_url(&tab.url) {
         tab.url = new_tab_url();
-    } else if restored && is_settings_url(&tab.url) {
-        tab.url = settings::settings_url(settings::section_of(&tab.url));
+    } else if restored && let Some(page) = OwnPage::of(&tab.url) {
+        tab.url = match page {
+            OwnPage::Settings => settings::settings_url(settings::section_of(&tab.url)),
+            OwnPage::History => pages::themed_url(page),
+        };
     }
-    // Вкладка настроек — единственная, от которой ядро принимает команды: у неё свой Client,
-    // и на сайты она не переходит. Адреса со страниц и от других программ сюда не попадают:
-    // они проходят `is_web_url`.
-    let (mut client, browser_settings) = if is_settings_url(&tab.url) {
+    // Только от страниц браузера ядро принимает команды: у их вкладок свой Client, и на сайты
+    // они не переходят. Адреса со страниц и от других программ сюда не попадают: они проходят
+    // `is_web_url`.
+    let (mut client, browser_settings) = if let Some(page) = OwnPage::of(&tab.url) {
         let browser_settings = BrowserSettings {
             background_color: settings::background(),
             ..Default::default()
         };
-        (SettingsClient::new(id.0), browser_settings)
+        (PageClient::new(id.0, page), browser_settings)
     } else {
         (SiteClient::new(id.0), BrowserSettings::default())
     };
@@ -1407,15 +1411,15 @@ fn handle_command(window: WindowId, command: Command) {
             }
         }
         Command::Navigate { url } | Command::NewTab { url: Some(url) }
-            if is_settings_url(url.trim()) =>
+            if let Some(page) = OwnPage::of(url.trim()) =>
         {
-            settings::show_settings(window, None);
+            pages::show(window, page, &pages::themed_url(page));
         }
         Command::Navigate { url } => {
             let Some(url) = address_to_open(window, &url) else {
                 return;
             };
-            if replace_settings_tab(window, &url) {
+            if pages::replace_active(window, &url) {
                 return;
             }
             let Some(mut browser) = active_browser(window) else {
@@ -1459,21 +1463,6 @@ fn handle_command(window: WindowId, command: Command) {
         Command::SetTabMuted { id, muted } => set_tab_muted(id, muted),
         Command::ShowTabMenu { id, x, y } => show_tab_menu(id, x, y),
     }
-}
-
-/// Адрес ввели на вкладке настроек. Сама она на сайт не уходит (у её браузера есть мост):
-/// на её месте открывается новая вкладка. `false` — активна другая вкладка.
-fn replace_settings_tab(window: WindowId, url: &str) -> bool {
-    let active = state().window(window).and_then(|window| {
-        let tab = window.strip.active()?;
-        is_settings_url(&tab.url).then_some((tab.id, window.strip.index_of(tab.id)?))
-    });
-    let Some((id, index)) = active else {
-        return false;
-    };
-    add_tab(window, tab_to_open(Some(url)), Insert::At(index), true);
-    close_tab(id);
-    true
 }
 
 /// Адрес по вводу пользователя: сам адрес или страница поиска. Неподдерживаемый ввод не

@@ -1,13 +1,15 @@
-//! Renderer-процесс: мост `window.encryptIpc.send(json)` для страницы интерфейса и
-//! `window.encryptSettings.send(json)` для страницы настроек.
+//! Renderer-процесс: мост `window.encryptIpc.send(json)` для страницы интерфейса,
+//! `window.encryptSettings.send(json)` для настроек и `window.encryptHistory.send(json)` для
+//! истории.
 //!
-//! Мост появляется только в главном фрейме страницы `encrypt://ui/…` или
-//! `encrypt://settings/…`, у каждой свой. Страницы сайтов и новой вкладки его не получают.
+//! Мост появляется только в главном фрейме страницы `encrypt://ui/…`, `encrypt://settings/…`
+//! или `encrypt://history/…`, у каждой свой. Страницы сайтов и новой вкладки его не получают.
 //! Даже если сайт как-то пошлёт такое же process message, главный процесс его отбросит: см.
-//! `on_process_message_received` у `UiClient` и `SettingsClient`.
+//! `on_process_message_received` у `UiClient` и `PageClient`.
 
 use cef::*;
-use encrypt_core::is_settings_url;
+use encrypt_core::OwnPage;
+use encrypt_ipc::history::{HISTORY_BRIDGE, HISTORY_MESSAGE};
 use encrypt_ipc::settings::{SETTINGS_BRIDGE, SETTINGS_MESSAGE};
 use encrypt_ipc::{COMMAND_MESSAGE, JS_BRIDGE};
 
@@ -70,10 +72,12 @@ wrap_render_process_handler! {
             let url = CefString::from(&frame.url()).to_string();
             let (name, message) = if is_ui_url(&url, self.dev_origin.as_deref()) {
                 (JS_BRIDGE, COMMAND_MESSAGE)
-            } else if is_settings_url(&url) {
-                (SETTINGS_BRIDGE, SETTINGS_MESSAGE)
             } else {
-                return;
+                match OwnPage::of(&url) {
+                    Some(OwnPage::Settings) => (SETTINGS_BRIDGE, SETTINGS_MESSAGE),
+                    Some(OwnPage::History) => (HISTORY_BRIDGE, HISTORY_MESSAGE),
+                    None => return,
+                }
             };
             let Some(global) = context.global() else {
                 return;

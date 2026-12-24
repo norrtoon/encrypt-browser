@@ -67,7 +67,7 @@
     {#if inWindow}
       {#key windowState}<WindowPreview {fake} state={windowState} />{/key}
     {:else}
-      {#key fake}<LibraryPage data={fake.data} section={fake.section} now={NOW} actions={fake.actions} />{/key}
+      {#key fake}<LibraryPage data={fake.data} section={fake.section} now={NOW} clock={() => NOW} actions={fake.actions} />{/key}
     {/if}
   </div>
 </div>

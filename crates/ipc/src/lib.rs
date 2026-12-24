@@ -7,8 +7,9 @@
 //! Транспорт (process messages CEF) описан в `docs/ipc.md`. Типы на стороне UI повторены
 //! в `ui/src/chrome/ipc.ts`; при изменении меняйте оба места.
 //!
-//! У страницы настроек свой протокол: [`settings`].
+//! У страниц настроек и истории свои протоколы: [`settings`], [`history`].
 
+pub mod history;
 pub mod settings;
 
 use encrypt_core::tabs::{Tab, TabId};

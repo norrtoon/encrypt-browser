@@ -1,10 +1,13 @@
-//! Запись истории (docs/storage.md): какие переходы вкладок считаются посещениями.
+//! История (docs/storage.md): какие переходы вкладок считаются посещениями и команды страницы
+//! `encrypt://history` (docs/ipc.md).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, SystemTime};
 
-use encrypt_storage::history::{History, Visit, is_recorded};
+use encrypt_core::theme::ThemeSettings;
+use encrypt_ipc::history::{HistoryCommand, HistoryEntry, HistoryEvent, Place, Removed, TimeRange};
+use encrypt_storage::history::{Cursor, Filter, Found, History, Period, Visit, is_recorded};
 
 use super::*;
 
@@ -187,6 +190,139 @@ wrap_navigation_entry_visitor! {
             }
             1
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Страница истории
+
+/// Сколько строк списка присылаем за раз.
+const PAGE: usize = 200;
+
+/// Команда страницы истории из вкладки `tab`. Отправителя уже проверил `PageClient`.
+pub(super) fn message_received(tab: TabId, json: &str) {
+    // Без подробностей: в них могут быть адрес или слова из поиска.
+    let Ok(command) = HistoryCommand::decode(json) else {
+        eprintln!("[encrypt] ipc: invalid history command");
+        return;
+    };
+    let Some(history) = state().storage.as_ref().map(Storage::history) else {
+        return;
+    };
+    match command {
+        HistoryCommand::Find {
+            request,
+            text,
+            after,
+        } => {
+            let filter = Filter {
+                text,
+                after: after.map(|Place { at, id }| Cursor { at, id }),
+                limit: PAGE,
+            };
+            history.find(filter, move |found| {
+                reply(tab, &found_event(request, found));
+            });
+        }
+        HistoryCommand::Count { request, range } => {
+            history.count(period(range), move |count| {
+                reply(tab, &HistoryEvent::Counted { request, count });
+            });
+        }
+        HistoryCommand::Remove { id } => {
+            history.remove(id, |url, at| removed(Removed::Row { url, at }));
+        }
+        HistoryCommand::RemoveSite { site } => {
+            history.remove_site(site.clone(), || removed(Removed::Site { site }));
+        }
+        HistoryCommand::RemoveRange { range } => {
+            history.remove_period(period(range), || removed(Removed::Range));
+        }
+        HistoryCommand::Open { url, new_tab } => open(tab, &url, new_tab),
+    }
+}
+
+fn period(TimeRange { from, to }: TimeRange) -> Period {
+    Period { from, to }
+}
+
+fn found_event(request: u32, found: Found) -> HistoryEvent {
+    let entries = found.entries.into_iter().map(|entry| HistoryEntry {
+        id: entry.id,
+        url: entry.url,
+        title: entry.title,
+        site: entry.site,
+        at: entry.at,
+    });
+    HistoryEvent::Found {
+        request,
+        entries: entries.collect(),
+        next: found.next.map(|Cursor { at, id }| Place { at, id }),
+    }
+}
+
+/// Открывает страницу из истории. Сама вкладка истории на сайт не уходит: сайт занимает её
+/// место.
+fn open(tab: TabId, url: &str, new_tab: bool) {
+    // Адрес прислала страница: в истории только сайты, остальное не открываем.
+    if !is_recorded(url) {
+        eprintln!("[encrypt] history: address not opened");
+        return;
+    }
+    if new_tab {
+        open_from_page(tab.0, url, true);
+    } else {
+        pages::replace(tab, url);
+    }
+}
+
+/// Отвечает странице истории из потока базы.
+fn reply(tab: TabId, event: &HistoryEvent) {
+    let mut task = SendTask::new(Some(tab.0), event.encode());
+    post_task(ThreadId::UI, Some(&mut task));
+}
+
+/// Сообщает об удалении всем страницам истории: она бывает открыта в нескольких окнах.
+/// Ответы на запросы идут тем же путём, поэтому старый список после удаления не придёт.
+fn removed(what: Removed) {
+    let mut task = SendTask::new(None, HistoryEvent::Removed { what }.encode());
+    post_task(ThreadId::UI, Some(&mut task));
+}
+
+wrap_task! {
+    // `tab` — кому; `None` — всем страницам истории.
+    struct SendTask {
+        tab: Option<u64>,
+        event: String,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let tabs = match self.tab {
+                Some(tab) => vec![TabId(tab)],
+                None => pages::tabs(OwnPage::History),
+            };
+            for tab in tabs {
+                send(tab, &self.event);
+            }
+        }
+    }
+}
+
+fn send(tab: TabId, event: &str) {
+    pages::send(tab, OwnPage::History, "__encryptHistory", event);
+}
+
+/// Страница истории загрузилась. Тема в её адресе могла устареть.
+pub(super) fn page_loaded(tab: TabId) {
+    let theme = settings::shown_theme();
+    send(tab, &HistoryEvent::Theme { theme }.encode());
+}
+
+pub(super) fn push_theme(theme: ThemeSettings) {
+    let event = HistoryEvent::Theme { theme }.encode();
+    for tab in pages::tabs(OwnPage::History) {
+        send(tab, &event);
     }
 }
 

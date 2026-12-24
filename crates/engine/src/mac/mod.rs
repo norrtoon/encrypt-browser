@@ -10,6 +10,7 @@ mod renderer;
 mod scheme;
 
 use cef::{args::Args, library_loader::LibraryLoader, *};
+use encrypt_core::OwnPage;
 use objc2::MainThreadMarker;
 
 use crate::{Config, Error};
@@ -100,7 +101,8 @@ pub fn run(config: Config) -> Result<(), Error> {
             reopen_closed: Box::new(browser::reopen_closed),
             can_reopen_closed: Box::new(browser::can_reopen_closed),
             focus_address_bar: Box::new(browser::focus_location),
-            open_settings: Box::new(browser::open_settings),
+            open_settings: Box::new(|| browser::open_page(OwnPage::Settings)),
+            open_history: Box::new(|| browser::open_page(OwnPage::History)),
             search_engines: Box::new(browser::search_engine_names),
             selected_search_engine: Box::new(browser::selected_search_engine),
             select_search_engine: Box::new(browser::select_search_engine),

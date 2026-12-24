@@ -2,7 +2,7 @@
 //! (docs/sessions.md). Чистая логика: хранит `storage`, открывает окна `engine`.
 
 use crate::tabs::{Tab, Window};
-use crate::{is_new_tab_url, is_settings_url};
+use crate::{OwnPage, is_new_tab_url};
 
 /// Прямоугольник окна на экране в точках: x, y, ширина, высота.
 pub type Bounds = (i32, i32, i32, i32);
@@ -72,7 +72,7 @@ impl SavedWindow {
 /// Адрес для диска: у страниц браузера без параметров (в них тема и поисковик, они
 /// меняются), у сайтов без логина и пароля.
 fn storable_url(url: &str) -> String {
-    if is_new_tab_url(url) || is_settings_url(url) {
+    if is_new_tab_url(url) || OwnPage::of(url).is_some() {
         let end = url.find(['?', '#']).unwrap_or(url.len());
         return url[..end].to_owned();
     }

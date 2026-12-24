@@ -14,8 +14,9 @@
     data,
     searching,
     now,
+    clock,
     actions,
-  }: { data: HistoryData; searching: boolean; now: number; actions: HistoryActions } = $props()
+  }: { data: HistoryData; searching: boolean; now: number; clock: () => number; actions: HistoryActions } = $props()
 
   type Item = { day: string; key: string } | { entry: HistoryEntry }
 
@@ -36,10 +37,9 @@
 
   let list = $state<ReturnType<typeof VirtualList<Item>>>()
   let menu: ReturnType<typeof Menu>
-  let clearing = $state(false)
+  /** Когда открыли очистку: от этого времени считается «последний час». */
+  let clearing = $state<number | null>(null)
   let site = $state<string | null>(null)
-
-  const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).host : '')
 
   async function remove(entry: HistoryEntry) {
     await list?.focusBeside(entry.id)
@@ -47,11 +47,10 @@
   }
 
   function showMenu(entry: HistoryEntry, at: HTMLElement | { x: number; y: number }) {
-    const host = hostOf(entry.url)
     void menu.open(`Действия: ${displayTitle(entry.title, entry.url)}`, [
       { label: 'Открыть в новой вкладке', run: () => actions.onopen(entry.url, { newTab: true }) },
       { label: 'Удалить запись', run: () => void remove(entry), divider: true },
-      { label: `Удалить весь сайт ${host}`, run: () => (site = host), danger: true },
+      { label: `Удалить весь сайт ${entry.site}`, run: () => (site = entry.site), danger: true },
     ], at)
   }
 
@@ -63,7 +62,7 @@
 
 <div class="bar">
   <h2>История</h2>
-  <button type="button" class="btn" onclick={() => (clearing = true)}>Очистить…</button>
+  <button type="button" class="btn" onclick={() => (clearing = clock())}>Очистить…</button>
 </div>
 
 {#if items.length}
@@ -138,18 +137,19 @@
 
 <Menu bind:this={menu} />
 
-{#if clearing}
+{#if clearing !== null}
   <ClearHistoryDialog
-    {now}
+    now={clearing}
     oncount={actions.oncount}
     onclear={actions.onremoverange}
-    onclose={() => (clearing = false)}
+    onclose={() => (clearing = null)}
   />
 {/if}
 {#if site}
   {@const target = site}
   <Dialog title="Удалить сайт из истории?" onclose={() => (site = null)}>
-    <p class="note">Все записи {target} пропадут из истории, вернуть их нельзя. Вход на сайт сохранится.</p>
+    <p class="note">Из истории пропадут все страницы {target}: с www и без, на любом порту. Вернуть их нельзя. Другие
+      поддомены и вход на сайт останутся.</p>
     <div class="actions">
       <button type="button" class="btn" onclick={() => (site = null)}>Отмена</button>
       <button

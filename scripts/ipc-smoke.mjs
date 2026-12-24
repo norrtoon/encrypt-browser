@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Проверка IPC, вкладок и изоляции служебной вьюшки, страницы новой вкладки и настроек
-// (задания 0.3, 1.1, 1.2 и 1.5, docs/ipc.md, docs/tabs.md) через Chrome DevTools Protocol.
+// Проверка IPC, вкладок и изоляции служебной вьюшки, страниц новой вкладки, настроек и истории
+// (задания 0.3, 1.1, 1.2, 1.5 и 2.2, docs/ipc.md, docs/tabs.md) через Chrome DevTools Protocol.
 // Без зависимостей: Node ≥ 22 (встроенный WebSocket).
 //
 // Запуск (стартовая страница должна быть example.com):
@@ -337,96 +337,113 @@ const extra = all?.tabs.find((t) => t.id !== firstId)
 if (extra) await ui.evaluate(`window.encryptIpc.send(JSON.stringify({ type: 'CloseTab', id: ${extra.id} }))`)
 check(!!(await waitFor(async () => (await uiTabs())?.length === 1)), 'лишняя вкладка закрыта')
 
-// --- Страница настроек ---------------------------------------------------------
-// Сайт не открывает её ни одним способом и моста не получает.
-const settingsPages = async () => (await targets()).filter((t) => t.url.startsWith('encrypt://settings'))
-const site4 = await Session.open(await siteTarget())
-check((await site4.evaluate('typeof window.encryptSettings')) === 'undefined', 'у сайта НЕТ моста настроек')
-const settingsFramed = await site4.evaluate(`new Promise((resolve) => {
-  const f = document.createElement('iframe')
-  f.src = 'encrypt://settings/'
-  document.body.append(f)
-  setTimeout(() => { let bridge = 'нет доступа'; try { bridge = typeof f.contentWindow.encryptSettings } catch {}
-    f.remove(); resolve(bridge) }, 1000)
-})`)
-check(settingsFramed !== 'object', 'сайт не может встроить encrypt://settings во фрейм', String(settingsFramed))
-await site4.evaluate(`void window.open('encrypt://settings/')`)
-await site4.evaluate(`(() => { const a = document.createElement('a'); a.href = 'encrypt://settings/?section=newtab'
-  document.body.append(a); a.click(); a.target = '_blank'; a.click(); a.remove() })()`)
-await site4.evaluate(`location.href = 'encrypt://settings/?section=newtab'`)
-await site4.call('Page.navigate', { url: 'encrypt://settings/' })
-await sleep(1500)
-check(!(await settingsPages()).length, 'сайт не открывает encrypt://settings (переход, ссылка, окно, команда браузера)')
-site4.close()
-
-// Адрес из адресной строки открывает настройки вкладкой, второй раз — ту же вкладку.
+// --- Страницы браузера со своим мостом: настройки и история --------------------
 const command = (c) => ui.evaluate(`window.encryptIpc.send(${JSON.stringify(JSON.stringify(c))})`)
-await command({ type: 'Navigate', url: 'encrypt://settings' })
-const setT = await waitFor(async () => (await settingsPages())[0])
-check(!!setT, 'настройки открываются вкладкой', setT?.url)
-await command({ type: 'Navigate', url: 'encrypt://settings' })
-await sleep(500)
-check((await settingsPages()).length === 1, 'вторая вкладка настроек не появляется')
-if (setT) {
-  const settings = await Session.open(setT)
-  await waitFor(() => settings.evaluate(`!!document.querySelector('h1')`))
-  check((await settings.evaluate('typeof window.encryptSettings?.send')) === 'function', 'у настроек свой мост')
-  check((await settings.evaluate('typeof window.encryptIpc')) === 'undefined', 'моста интерфейса у настроек НЕТ')
-  check(
-    (await settings.evaluate(`(() => { const b = window.encryptSettings; window.encryptSettings = null;
-       return window.encryptSettings === b })()`)) === true,
-    'мост настроек нельзя подменить',
-  )
-  // Через этот мост вкладками не управлять.
-  const before = (await uiTabs())?.length
-  for (const c of [{ type: 'NewTab' }, { type: 'Navigate', url: 'https://example.com/' }, { type: 'CloseTab', id: firstId }])
-    await settings.evaluate(`window.encryptSettings.send(${JSON.stringify(JSON.stringify(c))})`)
-  await settings.evaluate(`window.encryptSettings.send('not json')`)
-  await sleep(700)
-  check((await uiTabs())?.length === before, 'мост настроек не принимает команды вкладок', `${(await uiTabs())?.length}`)
+for (const { host, bridge, ready, foreign } of [
+  { host: 'settings', bridge: 'encryptSettings', ready: 'h1', foreign: { type: 'RemoveRange', range: { from: null, to: null } } },
+  { host: 'history', bridge: 'encryptHistory', ready: 'h2', foreign: { type: 'Change', patch: { mode: 'light' } } },
+]) {
+  const origin = `encrypt://${host}`
+  const own = async () => (await targets()).filter((t) => t.url.startsWith(origin))
+  // Сайт не открывает страницу ни одним способом и моста не получает.
+  const outside = await Session.open(await siteTarget())
+  // Вкладка с прошлого шага могла ещё загружаться: смена страницы оборвала бы проверку.
+  await waitFor(() => outside.evaluate(`document.readyState === 'complete' && location.protocol === 'https:'`))
+  check((await outside.evaluate(`typeof window.${bridge}`)) === 'undefined', `${host}: у сайта моста НЕТ`)
+  const framed = (session) => session.evaluate(`new Promise((resolve) => {
+    const f = document.createElement('iframe')
+    f.src = '${origin}/'
+    document.body.append(f)
+    setTimeout(() => { let found = 'нет доступа'
+      try { found = typeof f.contentWindow.${bridge} + (f.contentDocument?.querySelector('${ready}') ? ' и страница' : '') } catch {}
+      f.remove(); resolve(found) }, 1000)
+  })`)
+  const inSite = await framed(outside)
+  check(['undefined', 'нет доступа'].includes(inSite), `${host}: сайт не встроит страницу во фрейм`, String(inSite))
+  const fetched = await outside.evaluate(`fetch('${origin}/').then((r) => r.text(), () => 'отказ')`)
+  check(fetched === 'отказ', `${host}: сайт не прочитает страницу через fetch`, String(fetched).slice(0, 40))
+  await outside.evaluate(`void window.open('${origin}/')`)
+  await outside.evaluate(`(() => { const a = document.createElement('a'); a.href = '${origin}/?section=newtab'
+    document.body.append(a); a.click(); a.target = '_blank'; a.click(); a.remove() })()`)
+  await outside.evaluate(`location.href = '${origin}/?section=newtab'`)
+  await outside.call('Page.navigate', { url: `${origin}/` })
+  await sleep(1500)
+  check(!(await own()).length, `${host}: сайт не открывает страницу (переход, ссылка, окно, команда браузера)`)
+  outside.close()
 
-  // Сама вкладка настроек никуда не уходит.
-  for (const bad of ['https://example.com/', 'data:text/html,x', 'encrypt://ui/index.html', 'encrypt://newtab/']) {
-    await settings.evaluate(`location.href = ${JSON.stringify(bad)}`)
+  // Адрес из адресной строки открывает страницу вкладкой, второй раз — ту же вкладку.
+  await command({ type: 'Navigate', url: origin })
+  const target = await waitFor(async () => (await own())[0])
+  check(!!target, `${host}: открывается вкладкой`)
+  await command({ type: 'Navigate', url: origin })
+  await sleep(500)
+  check((await own()).length === 1, `${host}: вторая вкладка не появляется`)
+  if (!target) continue
+  const page = await Session.open(target)
+  await waitFor(() => page.evaluate(`!!document.querySelector('${ready}')`))
+  check((await page.evaluate(`typeof window.${bridge}?.send`)) === 'function', `${host}: свой мост есть`)
+  const others = ['encryptIpc', 'encryptSettings', 'encryptHistory'].filter((name) => name !== bridge)
+  check(
+    (await page.evaluate(`${JSON.stringify(others)}.every((name) => window[name] === undefined)`)) === true,
+    `${host}: чужих мостов НЕТ`,
+  )
+  check(
+    (await page.evaluate(`(() => { const b = window.${bridge}; window.${bridge} = null; return window.${bridge} === b })()`)) === true,
+    `${host}: мост нельзя подменить`,
+  )
+  // Через этот мост ни вкладками, ни соседней страницей не управлять.
+  const before = (await uiTabs())?.length
+  for (const c of [{ type: 'NewTab' }, { type: 'Navigate', url: 'https://example.com/' }, { type: 'CloseTab', id: firstId }, foreign])
+    await page.evaluate(`window.${bridge}.send(${JSON.stringify(JSON.stringify(c))})`)
+  await page.evaluate(`window.${bridge}.send('not json')`)
+  await sleep(700)
+  check((await uiTabs())?.length === before, `${host}: мост не принимает команды вкладок`, `${(await uiTabs())?.length}`)
+
+  // Сама вкладка никуда не уходит.
+  for (const bad of ['https://example.com/', 'data:text/html,x', 'encrypt://ui/index.html', 'encrypt://newtab/',
+    `encrypt://${host === 'history' ? 'settings' : 'history'}/`]) {
+    await page.evaluate(`location.href = ${JSON.stringify(bad)}`)
     await sleep(400)
-    await settings.call('Page.navigate', { url: bad })
+    await page.call('Page.navigate', { url: bad })
     await sleep(400)
-    const now = (await settingsPages())[0]
-    check(now?.id === setT.id, `вкладка настроек не уходит на ${bad}`, now?.url)
+    const now = (await own())[0]
+    check(now?.id === target.id, `${host}: вкладка не уходит на ${bad}`, now?.url)
   }
   // Про about:blank CEF не спрашивает (это не загрузка), но моста у пустой страницы нет.
-  await settings.call('Page.navigate', { url: 'about:blank' })
+  await page.call('Page.navigate', { url: 'about:blank' })
   await sleep(500)
-  check((await settings.evaluate('typeof window.encryptSettings')) === 'undefined', 'на about:blank во вкладке настроек моста нет')
-  await settings.evaluate(`location.href = 'https://example.com/'`)
+  check((await page.evaluate(`typeof window.${bridge}`)) === 'undefined', `${host}: на about:blank в этой вкладке моста нет`)
+  await page.evaluate(`location.href = 'https://example.com/'`)
   await sleep(700)
-  check((await settings.evaluate('location.href')) === 'about:blank', 'и оттуда на сайт не уйти')
-  await settings.call('Page.navigate', { url: 'encrypt://settings/' })
-  await waitFor(() => settings.evaluate(`!!document.querySelector('h1')`))
-  const inner = await settings.evaluate(`new Promise((resolve) => {
-    const f = document.createElement('iframe')
-    f.src = 'encrypt://settings/'
-    document.body.append(f)
-    setTimeout(() => { let bridge = 'нет доступа'; try { bridge = typeof f.contentWindow.encryptSettings } catch {}
-      f.remove(); resolve(bridge) }, 700)
-  })`)
-  check(inner !== 'object', 'во фрейме моста настроек нет', String(inner))
+  check((await page.evaluate('location.href')) === 'about:blank', `${host}: и оттуда на сайт не уйти`)
+  await page.call('Page.navigate', { url: `${origin}/` })
+  await waitFor(() => page.evaluate(`!!document.querySelector('${ready}')`))
+  const inner = await framed(page)
+  check(!inner.startsWith('object'), `${host}: во фрейме моста нет`, String(inner))
 
-  // Адрес, введённый на вкладке настроек, открывается в другом браузере, настройки закрываются.
-  settings.close()
-  await command({ type: 'Navigate', url: 'example.net' })
-  const opened = await waitFor(() => findPage((t) => t.url.startsWith('https://example.net')), 15000)
-  check(!!opened && opened.id !== setT.id, 'сайт с вкладки настроек открывается в новой вкладке', opened?.url)
-  check(!!(await waitFor(async () => !(await settingsPages()).length)), 'вкладка настроек закрылась')
+  // Адрес, введённый на этой вкладке, открывается в другом браузере, а она закрывается.
+  page.close()
+  await command({ type: 'Navigate', url: `example.net/?${host}` })
+  const opened = await waitFor(() => findPage((t) => t.url === `https://example.net/?${host}`), 15000)
+  check(!!opened && opened.id !== target.id, `${host}: сайт открывается в новой вкладке`, opened?.url)
+  check(!!(await waitFor(async () => !(await own()).length)), `${host}: вкладка страницы закрылась`)
   if (opened) {
-    const page = await Session.open(opened)
+    const site = await Session.open(opened)
     check(
-      (await page.evaluate('typeof window.encryptSettings + typeof window.encryptIpc')) === 'undefinedundefined',
-      'у этого сайта мостов нет',
+      (await site.evaluate('[window.encryptSettings, window.encryptHistory, window.encryptIpc].every((b) => b === undefined)')) === true,
+      `${host}: у этого сайта мостов нет`,
     )
-    page.close()
+    site.close()
   }
 }
+// Адреса будущих разделов отложены: пустая страница по ним не открывается.
+const beforeReserved = (await uiTabs())?.length
+for (const url of ['encrypt://bookmarks', 'encrypt://downloads']) await command({ type: 'Navigate', url })
+await sleep(500)
+check(
+  !(await findPage((t) => /^encrypt:\/\/(bookmarks|downloads)/.test(t.url))) && (await uiTabs())?.length === beforeReserved,
+  'закладки и загрузки пока не открываются',
+)
 
 // 5. Служебная вьюшка не уходит с интерфейса.
 await ui.evaluate(`location.href = 'https://example.com/'`)

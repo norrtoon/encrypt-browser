@@ -35,6 +35,8 @@ pub struct MenuActions {
     pub focus_address_bar: Box<dyn Fn()>,
     /// Открыть настройки (Cmd+,).
     pub open_settings: Box<dyn Fn()>,
+    /// Открыть историю (Cmd+Y).
+    pub open_history: Box<dyn Fn()>,
     /// Названия поисковиков для подменю «Поисковик». Читаются при каждом открытии меню.
     pub search_engines: Box<dyn Fn() -> Vec<String>>,
     /// Номер выбранного поисковика в `search_engines`.
@@ -94,7 +96,7 @@ pub fn set_dark_mode(dark: Option<bool>) {
     NSApplication::sharedApplication(mtm).setAppearance(appearance.as_deref());
 }
 
-/// Ставит главное меню: «Encrypt» (настройки, поисковик, скрыть, выйти), «Файл» (вкладки и окна),
+/// Ставит главное меню: «Encrypt» (настройки, история, поисковик, скрыть, выйти), «Файл» (вкладки и окна),
 /// «Правка» (копировать, вставить …), «Вид» (полноэкранный режим) и «Окно» (свернуть,
 /// переключение вкладок).
 ///
@@ -122,6 +124,13 @@ pub fn install_main_menu(app_name: &str, actions: MenuActions) {
         "Настройки…",
         Some(sel!(openEncryptSettings:)),
         ",",
+    ));
+    targeted(&add(
+        mtm,
+        &app_menu,
+        "История",
+        Some(sel!(openEncryptHistory:)),
+        "y",
     ));
     // Список поисковиков меняется в настройках: подменю собирает `menuNeedsUpdate:`.
     let engines = submenu(mtm, &app_menu, "Поисковик");
@@ -306,6 +315,11 @@ define_class!(
         #[unsafe(method(openEncryptSettings:))]
         fn open_settings(&self, _sender: Option<&AnyObject>) {
             (self.ivars().open_settings)();
+        }
+
+        #[unsafe(method(openEncryptHistory:))]
+        fn open_history(&self, _sender: Option<&AnyObject>) {
+            (self.ivars().open_history)();
         }
 
         #[unsafe(method(selectEncryptSearchEngine:))]

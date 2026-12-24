@@ -4,9 +4,10 @@ import type { Download } from '../downloads/types'
 import { decisionsFor, requestText } from '../permissions/types'
 import { mark } from '../suggest/suggest'
 import { bytes, count, dayStart, dayTitle, safeHref, timeLeft } from '../text'
+import { createBridge, type HistoryCommand } from './bridge'
 import { rangeOf } from './ranges'
 import { bookmarkUrl, buildTree, folderOptions, linksIn, pathTo, searchBookmarks } from './tree'
-import type { Bookmark } from './types'
+import type { Bookmark, HistoryData } from './types'
 
 const NOW = new Date(2026, 11, 24, 18, 40).getTime()
 
@@ -125,4 +126,83 @@ test('подсказки: совпадения выделены, текст не
   expect(hits('maps.example', 'exam')).toEqual(['exam'])
   expect(hits('a (b', '(b')).toEqual(['(b'])
   for (const text of ['Север и север', 'İstanbul', '']) expect(mark(text, 'сев i').map((p) => p.text).join('')).toBe(text)
+})
+
+describe('мост истории', () => {
+  const at = new Date(2026, 11, 24, 12).getTime()
+  const row = (id: number, site = 'a.example') => ({ id, url: `https://${site}/${id}`, title: '', site, at: at - id })
+  const setup = () => {
+    const sent: HistoryCommand[] = []
+    let data: HistoryData | null = null
+    const bridge = createBridge((c) => sent.push(c), (d) => (data = d))
+    const found = (entries: ReturnType<typeof row>[], next: { at: number; id: number } | null = null) => {
+      const find = sent.findLast((c) => c.type === 'Find')!
+      bridge.receive({ type: 'Found', request: find.request, entries, next })
+    }
+    return { ...bridge, sent, found, ids: () => data?.entries.map((e) => e.id), more: () => data?.more }
+  }
+
+  test('части складываются, следующую просят по одной', () => {
+    const b = setup()
+    b.load()
+    expect(b.ids()).toBeUndefined()
+    b.found([row(1)], { at: 9, id: 1 })
+    b.actions.onmore()
+    b.actions.onmore()
+    expect(b.sent).toEqual([
+      { type: 'Find', request: 1, text: '', after: null },
+      { type: 'Find', request: 2, text: '', after: { at: 9, id: 1 } },
+    ])
+    b.found([row(2)])
+    expect([b.ids(), b.more()]).toEqual([['1', '2'], false])
+    b.actions.onmore()
+    expect(b.sent.length).toBe(2)
+  })
+
+  test('пока ядро ищет, новых запросов нет, потом уходит последний', () => {
+    const b = setup()
+    b.load()
+    for (const query of ['а', 'аб', 'абв']) b.actions.onsearch(query)
+    expect(b.sent.length).toBe(1)
+    b.found([row(1)])
+    expect(b.ids()).toBeUndefined()
+    expect(b.sent.slice(1)).toEqual([{ type: 'Find', request: 2, text: 'абв', after: null }])
+    b.receive({ type: 'Found', request: 1, entries: [row(5)], next: null })
+    expect(b.ids()).toBeUndefined()
+    b.found([row(2)])
+    expect(b.ids()).toEqual(['2'])
+  })
+
+  test('удаление убирает строку за тот же день и сайт целиком', () => {
+    const b = setup()
+    b.load()
+    const old = { ...row(1), id: 4, at: new Date(2026, 11, 23, 12).getTime() }
+    b.found([row(1), row(2), row(3, 'b.example'), old])
+    // В другом окне строка той же страницы могла быть другим посещением того же дня.
+    b.receive({ type: 'Removed', what: { kind: 'row', url: row(1).url, at: at + 5000 } })
+    expect(b.ids()).toEqual(['2', '3', '4'])
+    b.receive({ type: 'Removed', what: { kind: 'site', site: 'a.example' } })
+    expect(b.ids()).toEqual(['3'])
+    expect(b.sent.length).toBe(1)
+  })
+
+  test('после очистки промежутка и когда показывать нечего, список запрашивается заново', () => {
+    const b = setup()
+    b.load()
+    b.found([row(1)], { at: 9, id: 1 })
+    b.receive({ type: 'Removed', what: { kind: 'range' } })
+    b.found([row(2)], { at: 9, id: 2 })
+    b.receive({ type: 'Removed', what: { kind: 'site', site: 'a.example' } })
+    expect(b.sent.map((c) => c.type === 'Find' && c.after)).toEqual([null, null, null])
+  })
+
+  test('подсчёты не путаются', async () => {
+    const b = setup()
+    const range = { from: 1, to: null }
+    const counts = [b.actions.oncount(range), b.actions.oncount({ from: null, to: null })]
+    b.receive({ type: 'Counted', request: 2, count: 20 })
+    b.receive({ type: 'Counted', request: 1, count: 10 })
+    expect(await Promise.all(counts)).toEqual([10, 20])
+    expect(b.sent[0]).toEqual({ type: 'Count', request: 1, range })
+  })
 })

@@ -1,12 +1,11 @@
 //! Настройки: хранение, применение во всех окнах и страница `encrypt://settings` со своим
 //! мостом (docs/ipc.md, docs/settings.md).
 
+use encrypt_core::OwnPage;
 use encrypt_core::new_tab::{NewTabSettings, Wallpaper};
 use encrypt_core::theme::{Accent, ThemeMode, ThemeSettings};
-use encrypt_core::{SETTINGS_URL, is_settings_url};
 use encrypt_ipc::settings::{
-    EngineInfo, SETTINGS_MESSAGE, SettingsCommand, SettingsEvent, SettingsPatch, SettingsSection,
-    SettingsValues,
+    EngineInfo, SettingsCommand, SettingsEvent, SettingsPatch, SettingsSection, SettingsValues,
 };
 use encrypt_search::EngineId;
 
@@ -47,6 +46,11 @@ impl Preferences {
             wallpaper: new_tab.wallpaper,
             show_sites: new_tab.show_sites,
         }
+    }
+
+    /// Сохранённая тема для адреса страницы.
+    pub(super) fn theme_query(&self) -> String {
+        self.theme.query()
     }
 
     /// Тема, которая сейчас на экране: с примеряемым цветом.
@@ -155,6 +159,11 @@ pub(super) fn background() -> u32 {
     prefs.theme.background(prefs.dark)
 }
 
+/// Тема, которая сейчас на экране.
+pub(super) fn shown_theme() -> ThemeSettings {
+    state().prefs.shown_theme()
+}
+
 pub(super) fn is_dark() -> bool {
     state().prefs.dark
 }
@@ -234,6 +243,7 @@ fn push_theme() {
     for window in windows {
         send_to_ui(window, &Event::ThemeChanged { theme });
     }
+    history::push_theme(theme);
 }
 
 /// Вкладку настроек закрыли, не закончив выбирать цвет: возвращаем сохранённый.
@@ -350,7 +360,7 @@ fn refresh_new_tab_pages(pages: impl IntoIterator<Item = Browser>) {
 
 /// Адрес страницы настроек с темой и разделом.
 pub(super) fn settings_url(section: Option<SettingsSection>) -> String {
-    let mut url = format!("{SETTINGS_URL}?{}", state().prefs.theme.query());
+    let mut url = pages::themed_url(OwnPage::Settings);
     if let Some(section) = section {
         url.push_str("&section=");
         url.push_str(section.id());
@@ -367,45 +377,18 @@ pub(super) fn section_of(url: &str) -> Option<SettingsSection> {
         .and_then(SettingsSection::from_id)
 }
 
-/// Открывает настройки в последнем активном окне (Cmd+, и пункт меню).
-pub fn open_settings() {
-    let window = state().recent_window().map(|window| window.id);
-    match window {
-        Some(window) => {
-            show_settings(window, None);
-            raise_window(window);
-        }
-        // Остались только всплывающие окна сайтов.
-        None => {
-            open_window(vec![tab_to_open(Some(&settings_url(None)))], 0, None);
-        }
-    }
-}
-
-/// Показывает настройки в окне: переходит на открытую вкладку или открывает новую.
-pub(super) fn show_settings(window: WindowId, section: Option<SettingsSection>) {
-    let open = state().window(window).and_then(|window| {
-        let mut tabs = window.strip.tabs().iter();
-        tabs.find(|tab| is_settings_url(&tab.url)).map(|tab| tab.id)
-    });
-    match open {
-        Some(tab) => {
+/// Показывает настройки в окне, сразу в нужном разделе.
+fn show_section(window: WindowId, section: Option<SettingsSection>) {
+    let open = pages::open_tab(window, OwnPage::Settings);
+    if let (Some(tab), Some(section)) = (open, section) {
+        if with_view(tab, |_| ()).is_none() {
             // Восстановленная вкладка ещё не загружена: раздел она прочтёт из адреса.
-            let is_loaded = with_view(tab, |_| ()).is_some();
-            if section.is_some() && !is_loaded {
-                let url = settings_url(section);
-                update_tab(tab, |tab| tab.url = url);
-            }
-            activate_tab(tab, true);
-            if let Some(section) = section {
-                send_to_settings(tab, &SettingsEvent::OpenSection { section });
-            }
-        }
-        None => {
-            let tab = tab_to_open(Some(&settings_url(section)));
-            add_tab(window, tab, Insert::End, true);
+            update_tab(tab, |tab| tab.url = settings_url(Some(section)));
+        } else {
+            send_to_settings(tab, &SettingsEvent::OpenSection { section });
         }
     }
+    pages::show(window, OwnPage::Settings, &settings_url(section));
 }
 
 /// Шестерёнка новой вкладки: её страница переходит на адрес настроек, а ядро вместо
@@ -420,7 +403,11 @@ pub(super) fn opened_from_new_tab(
         .and_then(|browser| browser.main_frame())
         .is_some_and(|frame| is_new_tab_url(&CefString::from(&frame.url()).to_string()));
     let window = tab.and_then(|tab| state().window_of(tab).map(|window| window.id));
-    let (true, true, Some(window)) = (is_settings_url(url), from_new_tab, window) else {
+    let (true, true, Some(window)) = (
+        OwnPage::of(url) == Some(OwnPage::Settings),
+        from_new_tab,
+        window,
+    ) else {
         return false;
     };
     // Не изнутри обработчика перехода: там вкладки менять рано.
@@ -437,50 +424,33 @@ wrap_task! {
 
     impl Task {
         fn execute(&self) {
-            show_settings(WindowId(self.window), self.section);
+            show_section(WindowId(self.window), self.section);
         }
     }
 }
 
 /// Отправляет событие странице настроек.
 fn send_to_settings(tab: TabId, event: &SettingsEvent) {
-    let browser = state()
-        .window_of(tab)
-        .and_then(|window| window.browser(tab));
-    let Some(frame) = browser.and_then(|browser| browser.main_frame()) else {
-        return;
-    };
-    if !is_settings_url(&CefString::from(&frame.url()).to_string()) {
-        return;
-    }
-    let code = format!(
-        "window.__encryptSettings && window.__encryptSettings({})",
-        event.encode()
-    );
-    frame.execute_java_script(
-        Some(&CefString::from(code.as_str())),
-        Some(&CefString::from(SETTINGS_URL)),
-        0,
-    );
+    pages::send(tab, OwnPage::Settings, "__encryptSettings", &event.encode());
 }
 
 /// Отправляет значения одной странице настроек: она загрузилась.
-fn push_values_to(tab: TabId) {
+pub(super) fn push_values_to(tab: TabId) {
     let values = state().prefs.values();
     send_to_settings(tab, &SettingsEvent::Values { values });
 }
 
 /// Отправляет значения всем открытым страницам настроек.
 fn push_values() {
-    let tabs: Vec<TabId> = state()
-        .windows
-        .iter()
-        .flat_map(|window| window.strip.tabs())
-        .filter(|tab| is_settings_url(&tab.url))
-        .map(|tab| tab.id)
-        .collect();
-    for tab in tabs {
+    for tab in pages::tabs(OwnPage::Settings) {
         push_values_to(tab);
+    }
+}
+
+pub(super) fn message_received(tab: TabId, json: &str) {
+    match SettingsCommand::decode(json) {
+        Ok(command) => handle_settings_command(tab, command),
+        Err(err) => eprintln!("[encrypt] ipc: settings: {err}"),
     }
 }
 
@@ -513,179 +483,9 @@ fn handle_settings_command(tab: TabId, command: SettingsCommand) {
     }
 }
 
-wrap_client! {
-    // Client вкладки настроек `tab`: в отличие от `SiteClient`, принимает команды, но
-    // только настроек и только со страницы `encrypt://settings`.
-    pub(super) struct SettingsClient {
-        tab: u64,
-    }
-
-    impl Client {
-        fn display_handler(&self) -> Option<DisplayHandler> {
-            Some(SiteDisplayHandler::new(self.tab))
-        }
-
-        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(SiteLifeSpanHandler::new(self.tab))
-        }
-
-        fn load_handler(&self) -> Option<LoadHandler> {
-            Some(SettingsLoadHandler::new(self.tab, SiteLoadHandler::new(self.tab)))
-        }
-
-        fn request_handler(&self) -> Option<RequestHandler> {
-            Some(SettingsRequestHandler::new())
-        }
-
-        fn input_handler(&self) -> Option<InputHandler> {
-            Some(KeyHandler::new())
-        }
-
-        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
-            Some(UiContextMenuHandler::new())
-        }
-
-        fn on_process_message_received(
-            &self,
-            browser: Option<&mut Browser>,
-            frame: Option<&mut Frame>,
-            source_process: ProcessId,
-            message: Option<&mut ProcessMessage>,
-        ) -> i32 {
-            let (Some(browser), Some(frame), Some(message)) = (browser, frame, message) else {
-                return 0;
-            };
-            if source_process != ProcessId::RENDERER
-                || CefString::from(&message.name()).to_string() != SETTINGS_MESSAGE
-            {
-                return 0;
-            }
-            // Как у `UiClient`: отправитель — именно эта вкладка, её главный фрейм и
-            // страница настроек.
-            let tab = TabId(self.tab);
-            let expected = state().window_of(tab).and_then(|window| window.browser(tab));
-            let url = CefString::from(&frame.url()).to_string();
-            if !same(browser, expected.as_ref()) || frame.is_main() == 0 || !is_settings_url(&url) {
-                eprintln!("[encrypt] ipc: rejected settings message from {url:?}");
-                return 1;
-            }
-            let json = message
-                .argument_list()
-                .map(|args| CefString::from(&args.string(0)).to_string())
-                .unwrap_or_default();
-            match SettingsCommand::decode(&json) {
-                Ok(command) => handle_settings_command(tab, command),
-                Err(err) => eprintln!("[encrypt] ipc: settings: {err}"),
-            }
-            1
-        }
-    }
-}
-
-wrap_load_handler! {
-    struct SettingsLoadHandler {
-        tab: u64,
-        // Состояние загрузки — как у вкладки сайта.
-        site: LoadHandler,
-    }
-
-    impl LoadHandler {
-        fn on_loading_state_change(
-            &self,
-            browser: Option<&mut Browser>,
-            is_loading: i32,
-            can_go_back: i32,
-            can_go_forward: i32,
-        ) {
-            self.site.on_loading_state_change(browser, is_loading, can_go_back, can_go_forward);
-        }
-
-        fn on_load_end(
-            &self,
-            _browser: Option<&mut Browser>,
-            frame: Option<&mut Frame>,
-            _http_status_code: i32,
-        ) {
-            if frame.is_some_and(|frame| frame.is_main() != 0) {
-                push_values_to(TabId(self.tab));
-            }
-        }
-    }
-}
-
-/// Куда может перейти вкладка настроек: только на саму страницу настроек. Сайт в ней
-/// получил бы браузер, чьи команды ядро принимает.
-fn is_allowed_settings_url(url: &str, main_frame: bool, is_redirect: bool) -> bool {
-    is_settings_url(url) && main_frame && !is_redirect
-}
-
-wrap_request_handler! {
-    struct SettingsRequestHandler;
-
-    impl RequestHandler {
-        fn on_open_urlfrom_tab(
-            &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            _target_url: Option<&CefString>,
-            _target_disposition: WindowOpenDisposition,
-            _user_gesture: i32,
-        ) -> i32 {
-            // Ссылок на странице нет.
-            1
-        }
-
-        fn on_before_browse(
-            &self,
-            _browser: Option<&mut Browser>,
-            frame: Option<&mut Frame>,
-            request: Option<&mut Request>,
-            _user_gesture: i32,
-            is_redirect: i32,
-        ) -> i32 {
-            let url = request
-                .map(|request| CefString::from(&request.url()).to_string())
-                .unwrap_or_default();
-            let main_frame = frame.is_some_and(|frame| frame.is_main() != 0);
-            let allowed = is_allowed_settings_url(&url, main_frame, is_redirect != 0);
-            if !allowed {
-                eprintln!("[encrypt] settings: blocked navigation to {url:?}");
-            }
-            i32::from(!allowed)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn settings_tab_never_leaves_its_page() {
-        assert!(is_allowed_settings_url(
-            "encrypt://settings/?x",
-            true,
-            false
-        ));
-        assert!(!is_allowed_settings_url(
-            "encrypt://settings/",
-            false,
-            false
-        ));
-        assert!(!is_allowed_settings_url("encrypt://settings/", true, true));
-        for url in [
-            "https://example.com/",
-            "about:blank",
-            "data:text/html,x",
-            "javascript:alert(1)",
-            "encrypt://settings.evil/",
-            "encrypt://settingsx/",
-            "encrypt://newtab/",
-            "encrypt://ui/",
-        ] {
-            assert!(!is_allowed_settings_url(url, true, false), "allowed {url}");
-        }
-    }
 
     #[test]
     fn patch_changes_only_its_fields() {

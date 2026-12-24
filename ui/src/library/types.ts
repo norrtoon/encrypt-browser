@@ -16,6 +16,8 @@ export interface HistoryEntry {
   url: string
   /** Недоверенный текст страницы, может быть пустым. */
   title: string
+  /** Что удалит `onremovesite`: домен без `www.` и порта. */
+  site: string
   favicon: string | null
   /** Время посещения, мс. */
   at: number
@@ -39,10 +41,10 @@ export interface HistoryActions {
   onsearch: (query: string) => void
   onmore: () => void
   onremove: (id: string) => void
-  /** Все записи с точно таким доменом, без поддоменов. */
-  onremovesite: (host: string) => void
+  /** Все записи сайта: с `www.` и без, на любом порту. Другие поддомены остаются. */
+  onremovesite: (site: string) => void
   onremoverange: (range: TimeRange) => void
-  /** Сколько записей попадает в промежуток. */
+  /** Сколько строк списка попадает в промежуток. */
   oncount: (range: TimeRange) => Promise<number>
 }
 
@@ -75,15 +77,16 @@ export interface BookmarkActions {
   onreorder: (id: string, delta: -1 | 1) => void
 }
 
+/** Раздел виден, только если для него есть данные: закладок и загрузок в ядре пока нет. */
 export interface LibraryData {
   history: HistoryData
-  bookmarks: Bookmark[]
-  downloads: Download[]
+  bookmarks?: Bookmark[]
+  downloads?: Download[]
 }
 
 export interface LibraryActions {
   onsection: (section: LibrarySection) => void
   history: HistoryActions
-  bookmarks: BookmarkActions
-  downloads: DownloadActions
+  bookmarks?: BookmarkActions
+  downloads?: DownloadActions
 }

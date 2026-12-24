@@ -83,10 +83,11 @@
   })
 
   // Долистали почти до конца: просим ещё, один раз на каждую присланную часть.
-  let asked = -1
+  // Сравниваем сам список, а не длину: после удаления он бывает новым, но той же длины.
+  let asked: readonly T[] | null = null
   $effect(() => {
-    if (more && to >= items.length - 20 && asked !== items.length) {
-      asked = items.length
+    if (more && to >= items.length - 20 && asked !== items) {
+      asked = items
       onmore?.()
     }
   })
