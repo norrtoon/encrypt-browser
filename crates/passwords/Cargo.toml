@@ -11,5 +11,11 @@ publish = false
 encrypt-core.workspace = true
 encrypt-platform.workspace = true
 
+getrandom = "0.4"
+# Список общих суффиксов Mozilla внутри crate: обновлять перед каждым выпуском.
+psl = "2.1"
+url = "2.5"
+zeroize = { version = "1.9", features = ["derive"] }
+
 [lints]
 workspace = true
