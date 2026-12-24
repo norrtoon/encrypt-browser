@@ -120,6 +120,22 @@ await shown()
 await ui.evaluate(`document.activeElement.blur()`)
 check(!!(await closed()), 'ушёл фокус — список закрыт')
 
+// Мышь.
+await ui.enter('суп')
+await shown((rows) => rows.length === 1)
+{
+  const page = await connect((await popups())[0])
+  const at = await page.evaluate(`(() => { const r = document.querySelector('li').getBoundingClientRect(); return { x: r.x + 40, y: r.y + r.height / 2 } })()`)
+  for (const type of ['mousePressed', 'mouseReleased'])
+    await page.call('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 })
+  page.close()
+}
+check(!!(await waitFor(async () => (await ui.active()).url === `${origin}/soup`)), 'щелчок открывает строку')
+check(!!(await closed()), 'и закрывает список')
+await ui.send({ type: 'Navigate', url: `${origin}/start` })
+await waitFor(async () => (await ui.active()).url === `${origin}/start`)
+await ui.evaluate(`document.activeElement.blur()`)
+
 // Вкладка другого окна.
 await ui.send({ type: 'NewWindow' })
 const other = tools(await openUi(await waitFor(async () => (await uiTargets()).find((t) => t.id !== ui.id))))
