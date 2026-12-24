@@ -32,19 +32,15 @@ export async function connect(target) {
   // Окно могло закрыться раньше ответа: не ждём его вечно.
   ws.onclose = () => pending.forEach((resolve) => resolve({}))
   await new Promise((r, j) => ((ws.onopen = r), (ws.onerror = j)))
-  const evaluate = (expression) =>
+  const call = (method, params = {}) =>
     new Promise((r) => {
       if (ws.readyState !== WebSocket.OPEN) return r(undefined)
-      pending.set(++id, (msg) => r(msg.result?.result?.value))
-      ws.send(
-        JSON.stringify({
-          id,
-          method: 'Runtime.evaluate',
-          params: { expression, awaitPromise: true, returnByValue: true, userGesture: true },
-        }),
-      )
+      pending.set(++id, (msg) => r(msg.result))
+      ws.send(JSON.stringify({ id, method, params }))
     })
-  return { id: target.id, evaluate, close: () => ws.close() }
+  const evaluate = async (expression) =>
+    (await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }))?.result?.value
+  return { id: target.id, call, evaluate, close: () => ws.close() }
 }
 
 /** Интерфейс окна: запоминает последние события ядра. */
