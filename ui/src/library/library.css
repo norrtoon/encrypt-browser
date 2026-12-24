@@ -1,0 +1,130 @@
+/* Общее для истории, закладок и загрузок. Кнопки и поля — из settings/settings.css. */
+.library .bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding-bottom: var(--space-4);
+}
+
+.library .bar h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: var(--weight-semibold) var(--text-lg) / var(--leading-tight) var(--font-display);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library .list {
+  flex: 1;
+  min-height: 0;
+  /* Подложка строк чуть шире текста: заголовок и строки стоят по одной линии. */
+  margin: 0 calc(var(--space-3) * -1);
+}
+
+.library .row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 100%;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-radius: var(--radius);
+}
+
+.library .row:hover {
+  background: var(--fill-hover);
+}
+
+.library .row .main {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+
+/* Вся строка нажимается, кольцо фокуса вокруг неё же. */
+.library .row .main::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.library .row .main:focus-visible::after {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* Заголовки страниц недоверенные: свой порядок письма не влияет на соседний текст. */
+.library .row .title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  unicode-bidi: isolate;
+  white-space: nowrap;
+}
+
+.library .row .side {
+  /* Сжимается название, а не домен. */
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library .row .more {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  opacity: 0;
+}
+
+.library .row:is(:hover, :focus-within) .more {
+  opacity: 1;
+}
+
+.library .row .more:hover {
+  background: var(--fill-active);
+  color: var(--text);
+}
+
+.library .blank {
+  max-width: 44ch;
+  padding: var(--space-6) 0;
+  color: var(--text-secondary);
+  text-wrap: pretty;
+}
+
+.library .blank h3 {
+  margin: 0 0 var(--space-1);
+  color: var(--text);
+  font-size: var(--text-md);
+}
+
+.library .blank p {
+  margin: 0 0 var(--space-4);
+}

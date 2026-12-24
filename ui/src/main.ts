@@ -10,7 +10,7 @@ initTheme(themeFromQuery(location.search))
 const target = document.getElementById('app')
 if (!target) throw new Error('#app not found')
 
-// Превью только в режиме разработки: npm run dev → /#theme, /#tabs, /#ai, /#settings. В сборку не попадают.
+// Превью только в режиме разработки: npm run dev → /#theme, /#tabs, /#ai, /#settings, /#data. В сборку не попадают.
 const route = location.hash.split('?')[0]
 if (import.meta.env.DEV && route === '#theme') {
   void import('./theme/preview/ThemePreview.svelte').then(({ default: ThemePreview }) =>
@@ -26,6 +26,8 @@ if (import.meta.env.DEV && route === '#theme') {
   void import('./settings/preview/SettingsPreview.svelte').then(({ default: SettingsPreview }) =>
     mount(SettingsPreview, { target }),
   )
+} else if (import.meta.env.DEV && route === '#data') {
+  void import('./library/preview/DataPreview.svelte').then(({ default: DataPreview }) => mount(DataPreview, { target }))
 } else {
   mount(App, { target })
 }

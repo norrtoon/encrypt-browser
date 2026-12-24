@@ -43,6 +43,7 @@
     font-size: var(--text-lg);
     font-weight: var(--weight-semibold);
     line-height: var(--leading-tight);
+    overflow-wrap: anywhere;
   }
 
   dialog :global(.actions) {
