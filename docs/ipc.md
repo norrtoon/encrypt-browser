@@ -12,7 +12,7 @@
 | Ядро → UI | `frame.execute_java_script("window.__encryptReceive(<json>)")` только в главном фрейме служебной вьюшки |
 | Типы | crate `ipc` (`Command`, `Event`), копия типов в `ui/src/chrome/ipc.ts` |
 
-Команды (навигационные — для активной вкладки): `Back`, `Forward`, `Reload`, `Stop`, `Navigate { url }` (`url` — адрес или запрос, [search.md](search.md)), `NewTab { url? }`, `NewWindow`, `ReopenClosed`, `CloseTab { id }`, `ActivateTab { id, keepFocus? }`, `MoveTab { id, index }`, `DropTab { id, x, y }`, `SetTabMuted { id, muted }`, `ShowTabMenu { id, x, y }`. События: `TabsChanged { tabs, active }`, `TabUpdated { tab }`, `TabDropped { id, x }`, `FocusAddressBar { select }`, `AddressUnsupported`, `FullscreenChanged { fullscreen, content }` ([fullscreen.md](fullscreen.md)), `ThemeChanged { theme }` ([settings.md](settings.md)). Формат — JSON, тег `type`, поля событий в camelCase. Вкладки — [tabs.md](tabs.md).
+Команды (навигационные — для активной вкладки): `Back`, `Forward`, `Reload`, `Stop`, `Navigate { url }` (`url` — адрес или запрос, [search.md](search.md)), `NewTab { url? }`, `NewWindow`, `ReopenClosed`, `CloseTab { id }`, `ActivateTab { id, keepFocus? }`, `MoveTab { id, index }`, `DropTab { id, x, y }`, `SetTabMuted { id, muted }`, `ShowTabMenu { id, x, y }`, `EditAddress { editing }`, `Suggest { request, text }`, `OpenSuggestion { batch, index, newTab }`, `ShowPopup { x, y, width, height }`, `HidePopup` ([suggestions.md](suggestions.md)). События: `TabsChanged { tabs, active }`, `TabUpdated { tab }`, `TabDropped { id, x }`, `FocusAddressBar { select }`, `AddressUnsupported`, `FullscreenChanged { fullscreen, content }` ([fullscreen.md](fullscreen.md)), `ThemeChanged { theme }` ([settings.md](settings.md)), `Suggestions { request, batch, items }`, `PopupHidden`. Формат — JSON, тег `type`, поля событий в camelCase. Вкладки — [tabs.md](tabs.md).
 
 ## Почему так
 
@@ -36,7 +36,7 @@
 1. **Мост только у интерфейса.** Renderer ставит `window.encryptIpc` в `on_context_created` только для **главного фрейма** с адресом `encrypt://ui/…` (в debug-сборке ещё для адреса dev-сервера). Свойство read-only, non-enumerable, non-configurable: страница не может его подменить.
 2. **Разные `Client`.** У вьюшки сайта `SiteClient`, в нём `on_process_message_received` не переопределён: любое process message от сайта, даже от взломанного renderer, ядро не обрабатывает. Браузер-отправителя определяет главный процесс по фрейму, renderer его подделать не может.
 3. **Проверка отправителя в `UiClient`.** Команда принимается, только если сообщение пришло из renderer, отправитель — именно служебная вьюшка своего окна (по `identifier()`; номер окна зашит в `UiClient`), фрейм главный и его адрес — страница интерфейса.
-4. **Вьюшки не меняются местами.** `SiteRequestHandler::on_before_browse` не даёт вкладке сайта открыть `encrypt://ui` — ни переходом со страницы, ни редиректом, ни командой браузера; страницу новой вкладки `encrypt://newtab` — только в главном фрейме и не редиректом, а `file:`, `chrome:` и другие служебные схемы — никогда ([tabs.md](tabs.md), «Безопасность»). У `encrypt://newtab` моста нет. `UiRequestHandler` не даёт служебной вьюшке уйти с интерфейса.
+4. **Вьюшки не меняются местами.** `SiteRequestHandler::on_before_browse` не даёт вкладке сайта открыть `encrypt://ui` — ни переходом со страницы, ни редиректом, ни командой браузера; страницу новой вкладки `encrypt://newtab` — только в главном фрейме и не редиректом, а `file:`, `chrome:` и другие служебные схемы — никогда ([tabs.md](tabs.md), «Безопасность»). У `encrypt://newtab` моста нет. `UiRequestHandler` не даёт служебной вьюшке уйти с интерфейса. Окно она может открыть только пустое, это окошко поверх страницы ([suggestions.md](suggestions.md)): моста у него нет, переходы запрещены.
 5. **Проверка содержимого.** `Command::decode` принимает только известные команды, лимит 64 КБ. Команды с несуществующей вкладкой или вкладкой другого окна ничего не делают ([windows.md](windows.md)). Ввод для `Navigate` и `NewTab` проходит `encrypt_search::destination`: открываются только `http(s)` и `about:blank`, текст уходит поисковику, а `javascript:`, `data:`, `file:`, `encrypt:` и прочие схемы отклоняются и в лог не пишутся ([search.md](search.md)).
 
 ## Страница настроек (1.5)
@@ -70,13 +70,13 @@
 |---|---|
 | Объект в странице, process message | `window.encryptHistory`, `encrypt.history` |
 | Команды (`HistoryCommand`) | `Find { request, text, after }`, `Count { request, range }`, `Remove { id }`, `RemoveSite { site }`, `RemoveRange { range }`, `Open { url, newTab }` |
-| События (`window.__encryptHistory`) | `Found { request, entries, next }`, `Counted { request, count }`, `Removed { what }`, `Theme { theme }` |
+| События (`window.__encryptHistory`) | `Found { request, entries, next }`, `Counted { request, count }`, `Removed { what }`, `NotRemoved`, `Theme { theme }` |
 
 - **Открывается** из меню Encrypt → История (Cmd+Y) или по адресу. Если вкладка уже есть в окне, браузер переходит на неё.
 - **Открыть можно только `http(s)`.** Это проверяет ядро (`is_recorded`), а не страница. Вкладка истории на сайт не уходит: при открытии «здесь» сайт встаёт на её место новой вкладкой, а история закрывается (вернуть её — Cmd+Shift+T).
 - **Границы промежутка обязательны.** `null` — «без границы», а пропущенное поле — ошибка: иначе неполная команда удалила бы всю историю.
 - **Сайт** — домен без `www.` и порта: `RemoveSite` удаляет его с `www` и без, на любом порту, другие поддомены остаются. Это же написано в окне подтверждения.
-- **Удаление** подтверждается событием `Removed` всем открытым страницам истории, когда записи уже стёрты с диска. Ответы на запросы идут той же очередью, поэтому удалённое после этого в список не вернётся. Новые посещения видны после обновления страницы.
+- **Удаление** подтверждается событием `Removed` всем открытым страницам истории, когда записи уже стёрты с диска. Ответы на запросы идут той же очередью, поэтому удалённое после этого в список не вернётся. Если стереть не вышло, приходит `NotRemoved`, и страница говорит об этом. Новые посещения видны после обновления страницы.
 - **Список** приходит по 200 строк. Пока ядро ищет, страница не шлёт новых запросов, потом отправляет последний.
 - **В лог** не попадают ни адреса, ни слова из поиска, в том числе из команды с ошибкой.
 - **Значков сайтов нет:** в базе их нет, а загрузка из сети показала бы сайтам, что пользователь листает историю. CSP страницы сеть запрещает.
@@ -138,6 +138,7 @@ dist/Encrypt.app/Contents/MacOS/Encrypt --ui-dev-url=http://localhost:5173/
 - `crates/ipc/src/settings.rs`, `crates/engine/src/mac/browser/settings.rs` — протокол и вкладка настроек
 - `crates/ipc/src/history.rs`, `crates/engine/src/mac/browser/history.rs` — протокол и команды истории
 - `crates/engine/src/mac/browser/pages.rs` — вкладки страниц со своим мостом: проверка отправителя и переходов
+- `crates/engine/src/mac/browser/suggest.rs`, `popup.rs` — подсказки и окошко поверх страницы
 - `crates/engine/src/mac/renderer.rs` — мосты в renderer
 - `crates/engine/src/mac/scheme.rs` — схема `encrypt://ui`, `encrypt://newtab`, `encrypt://settings` и `encrypt://history`
 - `crates/engine/src/ui_url.rs` — что считается адресом интерфейса
