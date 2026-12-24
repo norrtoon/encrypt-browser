@@ -44,7 +44,7 @@ pub fn run(config: Config) -> Result<(), Error> {
     }
 
     let cache = config
-        .cache_dir
+        .profile_dir
         .as_ref()
         .map(|dir| dir.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -110,6 +110,8 @@ pub fn run(config: Config) -> Result<(), Error> {
     );
 
     run_message_loop();
+    // До `shutdown`: он освобождает профиль, и его может сразу занять новый запуск.
+    browser::close_storage();
     shutdown();
     drop(loader);
     Ok(())

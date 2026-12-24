@@ -7,17 +7,20 @@
 //! (по одному на вкладку) сообщает о навигации сайта и не принимает process messages.
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
 use cef::*;
-use encrypt_core::closed::{Bounds, Closed, ClosedStack, SavedTab};
+use encrypt_core::closed::{Closed, ClosedStack};
 use encrypt_core::icon_color::{self, IconColors};
+use encrypt_core::session::{Bounds, SavedTab};
 use encrypt_core::tabs::{IdGen, Insert, Tab, TabId, Window as TabStrip, WindowId};
 use encrypt_core::{NEW_TAB_URL, is_new_tab_url, is_settings_url};
 use encrypt_ipc::{COMMAND_MESSAGE, Command, Event, UI_START_URL};
 use encrypt_platform::{macos, macos_hint, macos_window};
 use encrypt_search::{Destination, SearchSettings, destination};
+use encrypt_storage::Storage;
 use encrypt_storage::settings::Settings;
 
 use super::scheme;
@@ -172,6 +175,9 @@ struct State {
     /// Цвета значков сайтов.
     icon_colors: IconColors,
     prefs: Preferences,
+    /// База профиля. `None` — ещё не открыта: до `on_context_initialized` неизвестно, не
+    /// работает ли с профилем другая копия.
+    storage: Option<Storage>,
     ui_url: String,
     app_name: String,
     dev_origin: Option<String>,
@@ -838,7 +844,8 @@ fn remove_tab(id: TabId) {
         let view = index.map(|index| window.tabs.remove(index).view);
         let cef_window = window.window.clone();
         let empty = window.strip.is_empty();
-        if let (Some(tab), Some(position)) = (closed, position) {
+        let private = window.strip.private;
+        if let (Some(tab), Some(position), false) = (closed, position, private) {
             state.closed.push_tab(window_id, position, &tab);
         }
         (view, window_id, cef_window, was_active, empty)
@@ -1669,14 +1676,31 @@ pub fn new_app(config: Config) -> App {
             (Some(url), Some(_)) => url,
             _ => UI_START_URL.to_owned(),
         };
-        state.prefs = settings::load(config.settings);
     }
-    EncryptApp::new(config.start_url, dev_origin)
+    EncryptApp::new(config.start_url, config.profile_dir, dev_origin)
+}
+
+/// Открывает базу профиля и читает настройки.
+fn open_storage(profile_dir: Option<&PathBuf>) {
+    let storage = Storage::open(profile_dir.map(PathBuf::as_path));
+    let prefs = settings::load(storage.settings());
+    let mut state = state();
+    state.prefs = prefs;
+    state.storage = Some(storage);
+}
+
+/// Дописывает базу перед выходом.
+pub fn close_storage() {
+    let storage = state().storage.take();
+    if let Some(storage) = storage {
+        storage.close();
+    }
 }
 
 wrap_app! {
     struct EncryptApp {
         start_url: String,
+        profile_dir: Option<PathBuf>,
         dev_origin: Option<String>,
     }
 
@@ -1688,6 +1712,7 @@ wrap_app! {
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(EncryptBrowserProcessHandler::new(
                 self.start_url.clone(),
+                self.profile_dir.clone(),
                 self.dev_origin.clone(),
             ))
         }
@@ -1697,6 +1722,7 @@ wrap_app! {
 wrap_browser_process_handler! {
     struct EncryptBrowserProcessHandler {
         start_url: String,
+        profile_dir: Option<PathBuf>,
         dev_origin: Option<String>,
     }
 
@@ -1707,6 +1733,7 @@ wrap_browser_process_handler! {
             if let Some(ui_dir) = scheme::bundled_ui_dir() {
                 scheme::install_handlers(ui_dir);
             }
+            open_storage(self.profile_dir.as_ref());
             settings::apply_mode();
             let url = Some(self.start_url.as_str()).filter(|url| *url != NEW_TAB_URL);
             open_window(vec![tab_to_open(url)], 0, None);

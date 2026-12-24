@@ -7,12 +7,13 @@
 //       --profile-dir=/tmp/encrypt-settings &
 //   node scripts/settings-smoke.mjs 9444 /tmp/encrypt-settings
 
-import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { check, connect, finish, openUi, pages, sleep, uiTargets, waitFor } from './smoke-lib.mjs'
 
-const file = join(process.argv[3] ?? '', 'settings.json')
-const stored = () => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {})
+const db = new DatabaseSync(join(process.argv[3] ?? '', 'encrypt.db'), { readOnly: true })
+const stored = () =>
+  Object.fromEntries(db.prepare('SELECT key, value FROM settings').all().map((row) => [row.key, JSON.parse(row.value)]))
 const find = (prefix) => waitFor(async () => (await pages()).find((t) => t.url.startsWith(prefix)))
 const look = `({ mode: document.documentElement.dataset.mode, tint: document.documentElement.classList.contains('site-tint'),
   accent: getComputedStyle(document.documentElement).getPropertyValue('--accent'),

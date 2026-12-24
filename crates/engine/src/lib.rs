@@ -7,8 +7,6 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use encrypt_storage::settings::Settings;
-
 // На других ОС движок пока заглушка и эти crates не нужны.
 #[cfg(not(target_os = "macos"))]
 use encrypt_core as _;
@@ -16,6 +14,8 @@ use encrypt_core as _;
 use encrypt_ipc as _;
 #[cfg(not(target_os = "macos"))]
 use encrypt_search as _;
+#[cfg(not(target_os = "macos"))]
+use encrypt_storage as _;
 
 #[cfg(target_os = "macos")]
 mod mac;
@@ -30,13 +30,12 @@ pub struct Config {
     pub start_url: String,
     /// Размер окна в точках.
     pub window_size: (i32, i32),
-    /// Папка для кэша и данных CEF. `None` — CEF выберет сам (не рекомендуется).
-    pub cache_dir: Option<PathBuf>,
+    /// Папка профиля: данные CEF и база. `None` — данные CEF в папке по умолчанию (не
+    /// рекомендуется), база в памяти.
+    pub profile_dir: Option<PathBuf>,
     /// Адрес dev-сервера Vite для интерфейса (`npm run dev`), только для разработки.
     /// Учитывается лишь в debug-сборках; `None` — интерфейс из ресурсов `.app`.
     pub ui_dev_url: Option<String>,
-    /// Настройки профиля: поисковик, тема, новая вкладка.
-    pub settings: Settings,
     /// Момент запуска процесса: от него считается время до окна и до загрузки страницы.
     pub started_at: Instant,
 }
