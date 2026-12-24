@@ -347,6 +347,7 @@ pub fn import_profile(dir: &Path) -> Result<ImportedProfileData> {
     };
     let (session, session_problem) = match read_latest_session(dir) {
         Ok(session) => (session, None),
+        Err(ImportError::AccessDenied { .. }) => (None, Some(SessionProblem::AccessDenied)),
         Err(e) => (None, Some(SessionProblem::Unreadable(e.to_string()))),
     };
     Ok(ImportedProfileData {

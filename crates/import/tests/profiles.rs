@@ -206,5 +206,6 @@ fn default_roots_are_under_given_home_and_touch_nothing() {
         Some(support.join("BraveSoftware").join("Brave-Browser"))
     );
     assert_eq!(get(Browser::Firefox), Some(support.join("Firefox")));
-    assert_eq!(roots.len(), 4);
+    assert_eq!(get(Browser::Safari), Some(home.join("Library")));
+    assert_eq!(roots.len(), 5);
 }

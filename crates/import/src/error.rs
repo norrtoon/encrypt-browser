@@ -11,8 +11,11 @@ pub type Result<T, E = ImportError> = std::result::Result<T, E>;
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ImportError {
-    /// Файл не найден, нет прав, ошибка чтения или копирования.
+    /// Файл не найден, ошибка чтения или копирования.
     Io { path: PathBuf, source: io::Error },
+    /// Система не пускает к файлу. Для Safari на macOS это значит, что приложению
+    /// не дали «Полный доступ к диску».
+    AccessDenied { path: PathBuf },
     /// SQLite-база повреждена, не является базой или имеет неожиданную схему.
     Database {
         path: PathBuf,
@@ -26,6 +29,12 @@ pub enum ImportError {
 
 impl ImportError {
     pub(crate) fn io(path: &Path, source: io::Error) -> Self {
+        // macOS отвечает EPERM, обычные права — EACCES; в Rust это один вид.
+        if source.kind() == io::ErrorKind::PermissionDenied {
+            return Self::AccessDenied {
+                path: path.to_owned(),
+            };
+        }
         Self::Io {
             path: path.to_owned(),
             source,
@@ -50,6 +59,7 @@ impl ImportError {
     pub fn path(&self) -> &Path {
         match self {
             Self::Io { path, .. }
+            | Self::AccessDenied { path }
             | Self::Database { path, .. }
             | Self::Format { path, .. }
             | Self::Encrypted { path } => path,
@@ -67,6 +77,9 @@ impl fmt::Display for ImportError {
         match self {
             Self::Io { path, source } => {
                 write!(f, "cannot read {}: {source}", path.display())
+            }
+            Self::AccessDenied { path } => {
+                write!(f, "no permission to read {}", path.display())
             }
             Self::Database { path, source } => {
                 write!(f, "cannot read database {}: {source}", path.display())
@@ -86,7 +99,7 @@ impl std::error::Error for ImportError {
         match self {
             Self::Io { source, .. } => Some(source),
             Self::Database { source, .. } => Some(source),
-            Self::Format { .. } | Self::Encrypted { .. } => None,
+            Self::AccessDenied { .. } | Self::Format { .. } | Self::Encrypted { .. } => None,
         }
     }
 }

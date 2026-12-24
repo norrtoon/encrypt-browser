@@ -10,6 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::error::{ImportError, Result};
+use crate::safari;
 
 /// Браузер-источник.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -18,12 +19,13 @@ pub enum Browser {
     Edge,
     Brave,
     Firefox,
+    Safari,
 }
 
 impl Browser {
     /// Браузер на движке Chromium (общий формат профиля).
     pub fn is_chromium(self) -> bool {
-        !matches!(self, Self::Firefox)
+        matches!(self, Self::Chrome | Self::Edge | Self::Brave)
     }
 }
 
@@ -52,16 +54,37 @@ pub fn default_profile_roots(home: &Path) -> Vec<(Browser, PathBuf)> {
             support.join("BraveSoftware").join("Brave-Browser"),
         ),
         (Browser::Firefox, support.join("Firefox")),
+        (Browser::Safari, home.join("Library")),
     ]
 }
 
 /// Профили браузера в корне `root` (формат выбирается по браузеру).
 pub fn discover_profiles(browser: Browser, root: &Path) -> Result<Vec<Profile>> {
-    if browser.is_chromium() {
-        discover_chromium_profiles(browser, root)
-    } else {
-        discover_firefox_profiles(root)
+    match browser {
+        Browser::Chrome | Browser::Edge | Browser::Brave => {
+            discover_chromium_profiles(browser, root)
+        }
+        Browser::Firefox => discover_firefox_profiles(root),
+        Browser::Safari => discover_safari_profiles(root),
     }
+}
+
+/// Safari: один профиль на `library` (`~/Library`), если в нём есть файлы вкладок.
+///
+/// Папок у Safari две (своя и в контейнере), поэтому `path` профиля — сама
+/// `library`. Профили внутри Safari 17+ не разделяются: их вкладки в общей базе.
+/// Нет файлов — нет профилей. Если macOS не пускает к папкам, возвращается
+/// [`ImportError::AccessDenied`]: узнать, пользовались ли Safari, тогда нельзя.
+pub fn discover_safari_profiles(library: &Path) -> Result<Vec<Profile>> {
+    if safari::session_files(library)?.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(vec![Profile {
+        browser: Browser::Safari,
+        name: "Safari".to_owned(),
+        path: library.to_owned(),
+        is_default: true,
+    }])
 }
 
 /// Профили Chrome/Edge/Brave: папки `Default` и `Profile N` в `root`.
