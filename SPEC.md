@@ -131,9 +131,10 @@ encrypt/
 |---|---|---|---|---|
 | Chrome / Edge / Brave | файлы сессий (SNSS) | `Bookmarks` (JSON) | `History` (SQLite) | прямой (ключ в Keychain, нужно разрешение пользователя) + CSV |
 | Firefox | `sessionstore.jsonlz4` (JSON + LZ4) | `places.sqlite` | `places.sqlite` | только CSV в v1 |
-| Safari | plist-файлы | `Bookmarks.plist` | `History.db` | только CSV |
+| Safari | `SafariTabs.db` (SQLite, Safari 15+), `LastSession.plist` (старые версии) | `Bookmarks.plist` | `History.db` | только CSV |
 
-- Доступ к данным Safari на macOS может требовать Full Disk Access: нужно объяснять это пользователю в мастере.
+- Данные Safari macOS отдаёт только с «Полным доступом к диску»: нужно объяснять это пользователю в мастере. Импорт отличает отказ в доступе (`AccessDenied`) от отсутствия файлов.
+- Вкладки Safari разобраны по открытым описаниям, на настоящем Safari ещё не проверены (P.T7).
 - Читаем копии файлов: браузер-источник может держать их открытыми.
 - Из CSV с паролями не переносятся заметки и одноразовые коды. Файл CSV открытый: после импорта предлагаем его удалить.
 
