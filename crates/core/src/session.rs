@@ -89,15 +89,26 @@ pub fn without_credentials(url: &str) -> Option<String> {
     Some(format!("{}{}", &url[..start], &url[host..]))
 }
 
-/// Место окна на экране `area`: монитор могли отключить или сменить. Окно целиком внутри,
-/// размер прежний, если помещается.
+/// Сколько от полосы вкладок должно быть видно, чтобы окно можно было ухватить.
+const GRIP: (i32, i32) = (200, 40);
+
+/// Место окна на экране `area`: монитор могли отключить или сменить. Если полосу вкладок
+/// видно, окно стоит, где его оставили, иначе целиком переезжает на экран.
 pub fn fit((x, y, width, height): Bounds, area: Bounds) -> Bounds {
     let (left, top, area_width, area_height) = area;
+    let (right, bottom) = (left + area_width, top + area_height);
     let width = width.max(MIN_SIZE.0).min(area_width);
     let height = height.max(MIN_SIZE.1).min(area_height);
+    let visible = x
+        .saturating_add(width)
+        .min(right)
+        .saturating_sub(x.max(left));
+    if visible >= GRIP.0 && (top..=bottom - GRIP.1).contains(&y) {
+        return (x, y, width, height);
+    }
     (
-        x.min(left + area_width - width).max(left),
-        y.min(top + area_height - height).max(top),
+        x.min(right - width).max(left),
+        y.min(bottom - height).max(top),
         width,
         height,
     )
@@ -197,6 +208,16 @@ mod tests {
     fn restored_window_stays_on_the_screen() {
         let screen = (0, 25, 1440, 875);
         assert_eq!(fit((100, 50, 800, 600), screen), (100, 50, 800, 600));
+        // Немного выходит за край: так его поставил пользователь.
+        for bounds in [
+            (100, 500, 800, 600),
+            (-600, 25, 800, 600),
+            (1240, 860, 800, 600),
+        ] {
+            assert_eq!(fit(bounds, screen), bounds);
+        }
+        assert_eq!(fit((1241, 100, 800, 600), screen), (640, 100, 800, 600));
+        assert_eq!(fit((100, 861, 800, 600), screen), (100, 300, 800, 600));
         // Остался от монитора справа и от монитора слева.
         assert_eq!(fit((2000, 100, 800, 600), screen), (640, 100, 800, 600));
         assert_eq!(fit((-900, -200, 800, 600), screen), (0, 25, 800, 600));

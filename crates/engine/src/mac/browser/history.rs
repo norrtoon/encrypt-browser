@@ -87,7 +87,8 @@ pub(super) fn address_changed(id: TabId, browser: Option<&mut Browser>) {
     else {
         return;
     };
-    let visit = visit(&navigation, last.as_ref(), SystemTime::now());
+    let restored = with_view(id, |view| std::mem::take(&mut view.restored)) == Some(true);
+    let visit = visit(&navigation, last.as_ref(), SystemTime::now()).filter(|_| !restored);
     if debug_tabs() {
         eprintln!(
             "[encrypt] tabs: tab {} navigation: transition {:#x}, HTTP {}, entry {}, {}",

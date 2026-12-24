@@ -359,7 +359,7 @@ pub(super) fn settings_url(section: Option<SettingsSection>) -> String {
 }
 
 /// Раздел из адреса страницы настроек.
-fn section_of(url: &str) -> Option<SettingsSection> {
+pub(super) fn section_of(url: &str) -> Option<SettingsSection> {
     url.split_once('?')?
         .1
         .split('&')
@@ -390,6 +390,12 @@ pub(super) fn show_settings(window: WindowId, section: Option<SettingsSection>) 
     });
     match open {
         Some(tab) => {
+            // Восстановленная вкладка ещё не загружена: раздел она прочтёт из адреса.
+            let is_loaded = with_view(tab, |_| ()).is_some();
+            if section.is_some() && !is_loaded {
+                let url = settings_url(section);
+                update_tab(tab, |tab| tab.url = url);
+            }
             activate_tab(tab, true);
             if let Some(section) = section {
                 send_to_settings(tab, &SettingsEvent::OpenSection { section });
