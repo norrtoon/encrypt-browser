@@ -4,7 +4,7 @@
 
 ## Кто что хранит
 
-| Что | Где | Ключ в `settings.json` |
+| Что | Где | Ключ в таблице `settings` ([storage.md](storage.md)) |
 |---|---|---|
 | Поисковик и свои поисковики | ядро, `encrypt_search::SearchSettings` | `search` |
 | Режим, палитра, свой цвет, окраска под сайт | ядро, `encrypt_core::theme::ThemeSettings` | `theme` |
