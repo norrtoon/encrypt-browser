@@ -318,6 +318,14 @@ pub fn close_all_browsers() {
     }
 }
 
+/// Пользователь отменил выход или закрытие окна.
+pub fn closing_cancelled() {
+    for window in &mut state().windows {
+        window.closing = false;
+    }
+    session::resumed();
+}
+
 wrap_task! {
     struct CloseAllBrowsersTask;
 

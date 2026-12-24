@@ -46,6 +46,13 @@ define_class!(
         unsafe fn terminate(&self, _sender: Option<&AnyObject>) {
             browser::close_all_browsers();
         }
+
+        /// Chromium зовёт этот метод у приложения, когда сайт спросил «Покинуть
+        /// страницу?», а пользователь остался. Без него приложение падало.
+        #[unsafe(method(cancelTerminate:))]
+        unsafe fn cancel_terminate(&self, _sender: Option<&AnyObject>) {
+            browser::closing_cancelled();
+        }
     }
 
     unsafe impl CrAppControlProtocol for EncryptApplication {
