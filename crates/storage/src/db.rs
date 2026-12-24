@@ -36,8 +36,8 @@ enum Job {
     Write(Write),
     /// Запись, которую нельзя терять: сохраняется сразу.
     WriteNow(Write),
-    /// Удаление: стирает следы и из журнала.
-    Erase(Write),
+    /// Удаление: стирает следы и из журнала. Затем вызывает второе, если всё сохранилось.
+    Erase(Write, Box<dyn FnOnce() + Send>),
     Read(Read),
 }
 
@@ -114,11 +114,25 @@ impl Storage {
         self.send(Job::WriteNow(Box::new(job)));
     }
 
-    pub(crate) fn erase(
+    /// Удаляет и передаёт результат в `done` в потоке базы. Если удалить не вышло, `done`
+    /// не вызывается.
+    pub(crate) fn erase<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&Connection) -> rusqlite::Result<()> + Send + 'static,
+        job: impl FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
+        done: impl FnOnce(T) + Send + 'static,
     ) {
-        self.send(Job::Erase(Box::new(job)));
+        let (result, erased) = channel();
+        self.send(Job::Erase(
+            Box::new(move |conn| {
+                let _ = result.send(job(conn)?);
+                Ok(())
+            }),
+            Box::new(move || {
+                if let Ok(value) = erased.try_recv() {
+                    done(value);
+                }
+            }),
+        ));
     }
 
     /// Читает в потоке базы и там же отдаёт ответ в `reply`. При ошибке ответ пустой.
@@ -207,10 +221,13 @@ fn run(mut base: Base, queue: &Receiver<Job>) {
                 batch.push(write);
                 base.save(&mut batch);
             }
-            Some(Job::Erase(write)) => {
+            Some(Job::Erase(write, done)) => {
                 batch.push(write);
-                base.save(&mut batch);
+                let saved = base.save(&mut batch);
                 base.empty_journal();
+                if saved {
+                    done();
+                }
             }
             Some(Job::Read(read)) => {
                 base.save(&mut batch);
@@ -251,13 +268,14 @@ impl Base {
         Self { conn, path: None }
     }
 
-    /// Сохраняет записи одной транзакцией. Ошибка одной не мешает остальным.
-    fn save(&mut self, batch: &mut Vec<Write>) {
+    /// Сохраняет записи одной транзакцией. Ошибка одной не мешает остальным. `false` — не
+    /// сохранилось ничего.
+    fn save(&mut self, batch: &mut Vec<Write>) -> bool {
         if batch.is_empty() {
-            return;
+            return true;
         }
         let Err(err) = save(&mut self.conn, std::mem::take(batch)) else {
-            return;
+            return true;
         };
         eprintln!("[encrypt] storage: cannot save: {err}");
         if is_damaged(&err) && self.path.is_some() {
@@ -271,6 +289,7 @@ impl Base {
             }
             *self = Self::open(path);
         }
+        false
     }
 
     /// Переносит журнал в базу и обнуляет его: иначе в нём осталось бы удалённое.

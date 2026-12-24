@@ -37,9 +37,10 @@ pub struct Entry {
     pub id: i64,
     pub url: String,
     pub title: String,
-    /// Хост без `www.`, для [`History::remove_site`].
+    /// Хост без `www.` и порта, для [`History::remove_site`].
     pub site: String,
-    pub at: SystemTime,
+    /// Время посещения, мс с начала 1970 года.
+    pub at: i64,
     /// День в часовом поясе компьютера, `2026-12-24`.
     pub day: String,
 }
@@ -54,11 +55,24 @@ pub struct Filter {
     pub limit: usize,
 }
 
-/// Место в списке истории.
+/// Место в списке истории: время (мс) и номер последней показанной строки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cursor {
-    at: i64,
-    id: i64,
+    pub at: i64,
+    pub id: i64,
+}
+
+/// Промежуток `[from, to)`, мс с начала 1970 года. `None` — без границы.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Period {
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+}
+
+impl Period {
+    fn bounds(self) -> [i64; 2] {
+        [self.from.unwrap_or(i64::MIN), self.to.unwrap_or(i64::MAX)]
+    }
 }
 
 /// Часть списка, от новых к старым.
@@ -103,10 +117,6 @@ fn millis(time: SystemTime) -> i64 {
     i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
 }
 
-fn time(millis: i64) -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(millis).unwrap_or(0))
-}
-
 /// Приводит текст к виду для поиска: регистр и «ё» не важны.
 fn fold(text: &str) -> String {
     text.to_lowercase().replace('ё', "е")
@@ -140,16 +150,38 @@ impl History {
         self.0.read(move |conn| find(conn, &filter), reply);
     }
 
-    /// Удаляет строку списка: все посещения страницы за тот же день.
-    pub fn remove(&self, id: i64) {
-        self.0.erase(move |conn| {
+    /// Считает строки списка, в которых есть посещения за `period`. Ответ приходит в потоке
+    /// базы.
+    pub fn count(&self, period: Period, reply: impl FnOnce(u64) + Send + 'static) {
+        self.0.read(
+            move |conn| {
+                conn.query_row(
+                    "SELECT count(*) FROM (
+                         SELECT DISTINCT page, date(at / 1000, 'unixepoch', 'localtime')
+                         FROM visits WHERE at >= ?1 AND at < ?2)",
+                    period.bounds(),
+                    |row| row.get(0),
+                )
+            },
+            reply,
+        );
+    }
+
+    /// Удаляет строку списка: все посещения страницы за тот же день. `done` получает адрес
+    /// страницы и время посещения `id`. Здесь и ниже `done` вызывается в потоке базы, когда
+    /// удалённого уже нет и на диске; если удалить не вышло, не вызывается.
+    pub fn remove(&self, id: i64, done: impl FnOnce(String, i64) + Send + 'static) {
+        let erase = move |conn: &Connection| {
             let visit = conn
-                .query_row("SELECT page, at FROM visits WHERE id = ?1", [id], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-                })
+                .query_row(
+                    "SELECT page, at, url FROM visits JOIN pages ON pages.id = page
+                     WHERE visits.id = ?1",
+                    [id],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get(1)?, row.get(2)?)),
+                )
                 .optional()?;
-            let Some((page, at)) = visit else {
-                return Ok(());
+            let Some((page, at, url)) = visit else {
+                return Ok(None);
             };
             conn.execute(
                 "DELETE FROM visits WHERE page = ?1
@@ -157,34 +189,49 @@ impl History {
                    = date(?2 / 1000, 'unixepoch', 'localtime')",
                 [page, at],
             )?;
-            recount(conn, [page])
+            recount(conn, [page])?;
+            Ok(Some((url, at)))
+        };
+        self.0.erase(erase, move |removed| {
+            if let Some((url, at)) = removed {
+                done(url, at);
+            }
         });
     }
 
-    /// Удаляет все страницы сайта (`site` из [`Entry`]).
-    pub fn remove_site(&self, site: String) {
-        self.0.erase(move |conn| {
-            conn.execute("DELETE FROM pages WHERE site = ?1", [site])
-                .map(drop)
-        });
+    /// Удаляет все страницы сайта (`site` из [`Entry`]): с `www.` и без, на любом порту.
+    /// Другие поддомены остаются.
+    pub fn remove_site(&self, site: String, done: impl FnOnce() + Send + 'static) {
+        self.0.erase(
+            move |conn| {
+                conn.execute("DELETE FROM pages WHERE site = ?1", [site])
+                    .map(drop)
+            },
+            |()| done(),
+        );
     }
 
-    /// Удаляет посещения с `from` до `to`, не включая `to`.
-    pub fn remove_range(&self, from: SystemTime, to: SystemTime) {
-        self.0
-            .erase(move |conn| remove_range(conn, millis(from), millis(to)));
-    }
-
-    /// Удаляет всю историю.
-    pub fn clear(&self) {
-        self.0
-            .erase(|conn| conn.execute_batch("DELETE FROM visits; DELETE FROM pages"));
+    /// Удаляет посещения за `period`; без границ — всю историю.
+    pub fn remove_period(&self, period: Period, done: impl FnOnce() + Send + 'static) {
+        self.0.erase(
+            move |conn| match period {
+                Period {
+                    from: None,
+                    to: None,
+                } => conn.execute_batch("DELETE FROM visits; DELETE FROM pages"),
+                period => remove_period(conn, period),
+            },
+            |()| done(),
+        );
     }
 
     /// Удаляет посещения старше [`KEEP`].
     pub fn remove_expired(&self, now: SystemTime) {
-        let limit = now.checked_sub(KEEP).map_or(0, millis);
-        self.0.write(move |conn| remove_range(conn, 0, limit));
+        let period = Period {
+            from: None,
+            to: Some(now.checked_sub(KEEP).map_or(0, millis)),
+        };
+        self.0.write(move |conn| remove_period(conn, period));
     }
 }
 
@@ -233,12 +280,13 @@ fn recount(conn: &Connection, pages: impl IntoIterator<Item = i64>) -> rusqlite:
     Ok(())
 }
 
-fn remove_range(conn: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
+fn remove_period(conn: &Connection, period: Period) -> rusqlite::Result<()> {
+    let bounds = period.bounds();
     let pages = conn
         .prepare("SELECT DISTINCT page FROM visits WHERE at >= ?1 AND at < ?2")?
-        .query_map([from, to], |row| row.get(0))?
+        .query_map(bounds, |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<i64>>>()?;
-    conn.execute("DELETE FROM visits WHERE at >= ?1 AND at < ?2", [from, to])?;
+    conn.execute("DELETE FROM visits WHERE at >= ?1 AND at < ?2", bounds)?;
     recount(conn, pages)
 }
 
@@ -312,7 +360,7 @@ fn find(conn: &Connection, filter: &Filter) -> rusqlite::Result<Found> {
 fn entry(row: &Row<'_>) -> rusqlite::Result<Entry> {
     Ok(Entry {
         id: row.get(0)?,
-        at: time(row.get(2)?),
+        at: row.get(2)?,
         url: row.get(3)?,
         title: row.get(4)?,
         site: row.get(5)?,
@@ -359,6 +407,12 @@ mod tests {
         let found = search(history, filter);
         assert_eq!(found.next, None);
         found.entries.into_iter().map(|entry| entry.url).collect()
+    }
+
+    fn count(history: &History, period: Period) -> u64 {
+        let (reply, answer) = channel();
+        history.count(period, move |count| reply.send(count).expect("receiver"));
+        answer.recv().expect("reply")
     }
 
     fn page(storage: &Storage, url: &str) -> Option<(String, i64, i64)> {
@@ -489,7 +543,7 @@ mod tests {
             .iter()
             .map(|entry| (entry.title.as_str(), entry.at))
             .collect();
-        let minute = |day, minutes: u64| noon(day) + Duration::from_secs(60 * minutes);
+        let minute = |day, minutes: u64| millis(noon(day) + Duration::from_secs(60 * minutes));
         assert_eq!(
             list,
             [
@@ -542,18 +596,31 @@ mod tests {
         };
         let last = search(&history, filter).entries.remove(0);
         assert_eq!(last.url, "https://b.example/");
-        history.remove(last.id);
+        let (removed, answer) = channel();
+        history.remove(last.id, move |url, at| {
+            removed.send((url, at)).expect("receiver");
+        });
+        assert_eq!(answer.recv(), Ok((last.url, last.at)));
+        // Второй раз удалять нечего.
+        history.remove(last.id, |_, _| panic!("nothing to remove"));
         assert_eq!(page(&storage, "https://b.example/").expect("page").1, 4);
         assert_eq!(urls(&history, "").len(), 8);
-        history.remove_site(last.site);
+        history.remove_site(last.site, || ());
         assert_eq!(urls(&history, "").len(), 6);
-        history.remove_range(noon(2), noon(3));
+        let second_day = Period {
+            from: Some(millis(noon(2))),
+            to: Some(millis(noon(3))),
+        };
+        assert_eq!(count(&history, second_day), 2);
+        assert_eq!(count(&history, Period::default()), 6);
+        history.remove_period(second_day, || ());
+        assert_eq!(count(&history, second_day), 0);
         assert_eq!(urls(&history, "").len(), 4);
         assert_eq!(page(&storage, "https://a.example/").expect("page").1, 4);
-        history.remove_site("a.example".to_owned());
+        history.remove_site("a.example".to_owned(), || ());
         assert_eq!(urls(&history, ""), [""; 0]);
         fill();
-        history.clear();
+        history.remove_period(Period::default(), || ());
         assert_eq!(urls(&history, ""), [""; 0]);
         let left: i64 = storage.read_blocking(|conn| {
             conn.query_row(
@@ -619,14 +686,14 @@ mod tests {
         };
         assert_eq!(count(""), 3001);
         assert!(on_disk(&profile, "hidden-site"));
-        history.remove_site("hidden-site.example".to_owned());
+        history.remove_site("hidden-site.example".to_owned(), || ());
         assert_eq!(count(""), 2001);
         assert!(!on_disk(&profile, "hidden-site"), "site is still there");
-        history.remove_site("long.example".to_owned());
+        history.remove_site("long.example".to_owned(), || ());
         assert_eq!(count("hidden"), 0);
         assert!(!on_disk(&profile, "hidden"), "long address is still there");
         assert!(on_disk(&profile, "kept.example"));
-        history.clear();
+        history.remove_period(Period::default(), || ());
         assert_eq!(count(""), 0);
         assert!(!on_disk(&profile, "example"), "history is still there");
         storage.close();
