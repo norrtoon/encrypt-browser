@@ -6,12 +6,14 @@ use std::path::PathBuf;
 // Связи между crates заданы заранее по SPEC §4; уберутся, когда появится реальный код.
 use encrypt_core as _;
 
+pub mod keychain;
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(target_os = "macos")]
 pub mod macos_hint;
 #[cfg(target_os = "macos")]
 pub mod macos_window;
+pub mod user_auth;
 
 /// Папка профиля Encrypt (SPEC §5): `~/Library/Application Support/Encrypt/`.
 ///

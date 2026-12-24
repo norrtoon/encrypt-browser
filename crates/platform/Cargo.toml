@@ -11,8 +11,17 @@ publish = false
 encrypt-core.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
 objc2.workspace = true
-objc2-foundation = { workspace = true, features = ["NSArray", "NSGeometry", "NSLocale", "NSString"] }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSError", "NSGeometry", "NSLocale", "NSString", "NSThread"] }
+objc2-local-authentication = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "LAContext",
+    "LAError",
+] }
+# Безопасная обёртка Связки ключей; уже есть в сборке (reqwest).
+security-framework = "3.7"
 objc2-app-kit = { workspace = true, features = [
     "NSAnimation",
     "NSAnimationContext",
