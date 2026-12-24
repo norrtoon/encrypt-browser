@@ -2,6 +2,7 @@
  * Данные и действия экрана настроек. Хранит и применяет настройки владелец (ядро):
  * экран показывает `values` и сообщает об изменениях, своего хранилища у него нет.
  */
+import type { PermissionKind, PermissionValue } from '../permissions/types'
 import { DEFAULT_THEME, type ThemeSettings } from '../theme/theme'
 
 /** Поисковик в списке. У своих `id` выдаёт ядро. */
@@ -30,6 +31,8 @@ export interface Features {
   transparency: boolean
   /** Своя картинка на новой вкладке. */
   customWallpaper: boolean
+  /** Запросы камеры, микрофона, геопозиции и уведомлений. */
+  sitePermissions: boolean
 }
 
 export interface EngineDraft {
@@ -48,6 +51,8 @@ export interface SettingsActions {
   ondeleteengine: (id: string) => void
   onpickwallpaper: (file: File) => void
   onreset: () => void
+  onpermission?: (host: string, kind: PermissionKind, value: PermissionValue) => void
+  onforgetsite?: (host: string) => void
 }
 
 export const DEFAULTS: Readonly<Omit<SettingsValues, 'customEngines'>> = {

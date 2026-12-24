@@ -42,7 +42,7 @@
     bind:this={page}
     {values}
     engines={ENGINES}
-    features={{ verticalTabs: false, transparency: false, customWallpaper: false }}
+    features={{ verticalTabs: false, transparency: false, customWallpaper: false, sitePermissions: false }}
     {section}
     {actions}
   />

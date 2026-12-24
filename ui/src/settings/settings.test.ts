@@ -48,8 +48,8 @@ describe('шаблон поисковика', () => {
 })
 
 describe('разделы и поиск', () => {
-  const all: Features = { verticalTabs: true, transparency: true, customWallpaper: true }
-  const none: Features = { verticalTabs: false, transparency: false, customWallpaper: false }
+  const all: Features = { verticalTabs: true, transparency: true, customWallpaper: true, sitePermissions: true }
+  const none: Features = { verticalTabs: false, transparency: false, customWallpaper: false, sitePermissions: false }
   const items = (query: string, features = all) =>
     searchSections(availableSections(features), query).flatMap((s) => s.items.map((i) => i.id))
 
@@ -80,7 +80,7 @@ describe('разделы и поиск', () => {
 
   test('название раздела находит всё в нём, пустой запрос — всё', () => {
     expect(items('внешний вид')).toEqual(['mode', 'palette', 'siteTint', 'transparency', 'reset'])
-    expect(items('  ')).toHaveLength(10)
+    expect(items('  ')).toHaveLength(11)
   })
 })
 

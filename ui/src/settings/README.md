@@ -11,6 +11,7 @@
 | `sections.ts` | Разделы, порядок, слова для поиска, условия показа |
 | `types.ts` | Данные, действия, флаги `Features`, значения по умолчанию |
 | `engineTemplate.ts`, `EngineDialog.svelte`, `EngineList.svelte` | Поисковики |
+| `SitePermissionList.svelte` | Разрешения сайтов, раздел «Сайты»: показывается с флагом `sitePermissions` |
 | `PalettePicker.svelte`, `Choices.svelte`, `Switch.svelte`, `Row.svelte`, `Dialog.svelte` | Элементы управления |
 
 ## Как подключить

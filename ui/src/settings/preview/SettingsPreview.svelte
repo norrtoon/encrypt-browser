@@ -8,6 +8,7 @@
   import { ENGINES } from '../../newtab/engines'
   import { PALETTES } from '../../theme/palette'
   import { setTheme } from '../../theme/theme'
+  import type { SitePermissions } from '../../permissions/types'
   import type { SectionId } from '../sections'
   import SettingsPage from '../SettingsPage.svelte'
   import { DEFAULTS, type SettingsActions, type SettingsValues } from '../types'
@@ -27,6 +28,16 @@
   let refuse = $state(false)
   let wallpaperUrl = $state<string | null>(null)
   let nextId = 2
+
+  let sites = $state<SitePermissions[]>(
+    params.get('sites') === '0'
+      ? []
+      : [
+          { host: 'meet.example.com', values: { camera: 'allow', microphone: 'allow', notifications: 'deny' } },
+          { host: 'maps.example.org', values: { location: 'allow' } },
+          { host: 'ochen-dlinnyy-poddomen.novosti-i-podkasty.media.example.net', values: { notifications: 'deny' } },
+        ],
+  )
 
   const theme = (v: SettingsValues) =>
     setTheme({
@@ -65,6 +76,11 @@
       wallpaperUrl = URL.createObjectURL(file)
       values.wallpaper = 'custom'
     },
+    onpermission: (host, kind, value) => {
+      const site = sites.find((s) => s.host === host)
+      if (site) site.values[kind] = value
+    },
+    onforgetsite: (host) => (sites = sites.filter((s) => s.host !== host)),
     onreset: () => actions.onchange({ ...DEFAULTS }),
   }
 </script>
@@ -87,8 +103,9 @@
     <SettingsPage
       {values}
       engines={ENGINES}
-      features={{ verticalTabs: ready, transparency: ready, customWallpaper: ready }}
+      features={{ verticalTabs: ready, transparency: ready, customWallpaper: ready, sitePermissions: ready }}
       {wallpaperUrl}
+      {sites}
       section={(params.get('section') as SectionId | null) ?? undefined}
       {actions}
     />

@@ -12,6 +12,8 @@
   import PalettePicker from './PalettePicker.svelte'
   import Row from './Row.svelte'
   import { availableSections, searchSections, type Item, type SectionId } from './sections'
+  import type { SitePermissions } from '../permissions/types'
+  import SitePermissionList from './SitePermissionList.svelte'
   import Switch from './Switch.svelte'
   import {
     isDefault,
@@ -28,6 +30,7 @@
     engines,
     features,
     wallpaperUrl = null,
+    sites = [],
     section = 'search',
     actions,
   }: {
@@ -37,6 +40,8 @@
     features: Features
     /** Картинка пользователя для образца, если она есть. */
     wallpaperUrl?: string | null
+    /** Сайты, которым уже ответили. */
+    sites?: SitePermissions[]
     /** С какого раздела открыть. */
     section?: SectionId
     actions: SettingsActions
@@ -185,6 +190,14 @@
   {:else if item.id === 'showSites'}
     <Row title={item.title} hint="Плитки под строкой поиска. Сами сайты меняются на новой вкладке">
       <Switch label={item.title} checked={values.showSites} onchange={(showSites) => actions.onchange({ showSites })} />
+    </Row>
+  {:else if item.id === 'permissions'}
+    <Row title={item.title} hint="Что вы разрешили и запретили. Остальные сайты спросят сами" stacked>
+      <SitePermissionList
+        {sites}
+        onchange={(host, kind, value) => actions.onpermission?.(host, kind, value)}
+        onforget={(host) => actions.onforgetsite?.(host)}
+      />
     </Row>
   {:else if item.id === 'reset'}
     {@const pristine = isDefault(values)}

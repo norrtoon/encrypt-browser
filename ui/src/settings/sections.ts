@@ -5,7 +5,7 @@
  */
 import type { Features } from './types'
 
-export type SectionId = 'search' | 'appearance' | 'tabs' | 'newtab'
+export type SectionId = 'search' | 'appearance' | 'tabs' | 'newtab' | 'sites'
 export type ItemId =
   | 'engine'
   | 'customEngines'
@@ -16,6 +16,7 @@ export type ItemId =
   | 'tabLayout'
   | 'wallpaper'
   | 'showSites'
+  | 'permissions'
   | 'reset'
 
 export interface Item {
@@ -66,6 +67,13 @@ const SECTIONS: readonly Section[] = [
     items: [
       { id: 'wallpaper', title: 'Обои', keywords: 'фон картинка сияние сумерки дымка стартовая страница' },
       { id: 'showSites', title: 'Частые сайты', keywords: 'плитки закладки быстрый доступ стартовая страница' },
+    ],
+  },
+  {
+    id: 'sites',
+    title: 'Сайты',
+    items: [
+      { id: 'permissions', title: 'Разрешения сайтов', keywords: 'камера микрофон геопозиция геолокация уведомления доступ запретить', needs: 'sitePermissions' },
     ],
   },
 ]
