@@ -6,7 +6,8 @@
    */
   import Icon from './Icon.svelte'
   import type { IconName } from './icons'
-  import { ARM_DELAY, canAllow, decisionsFor, originOf, scopeOf, visibleText } from './confirm'
+  import { ARM_DELAY, canAllow, decisionsFor, originOf, scopeOf } from './confirm'
+  import { visibleText } from '../text'
   import type { ConfirmKind, ConfirmRequest, ConfirmState, Decision } from './types'
 
   let {

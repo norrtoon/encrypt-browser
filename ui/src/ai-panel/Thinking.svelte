@@ -3,7 +3,7 @@
    * Ход размышлений модели: свёрнут, раскрывается по желанию. Это недоверенный черновик, а не
    * ответ, поэтому он выводится простым текстом, не копируется с ответом и не читается вслух сам.
    */
-  import { visibleText } from './confirm'
+  import { visibleText } from '../text'
   import Icon from './Icon.svelte'
 
   let { text, active }: { text: string; active: boolean } = $props()

@@ -64,15 +64,3 @@ export function canAllow(kind: ConfirmKind, press: Press, armed: boolean, repeat
   if (!armed || repeat) return false
   return press !== 'enter' || kind === 'navigate'
 }
-
-/**
- * Делает видимыми невидимые символы: ими можно спрятать часть адреса или кода
- * либо развернуть текст задом наперёд.
- */
-export function visibleText(text: string): string {
-  return text.replace(
-    // eslint-disable-next-line no-control-regex
-    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g,
-    (c) => `⟨U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}⟩`,
-  )
-}

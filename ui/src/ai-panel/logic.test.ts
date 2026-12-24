@@ -1,7 +1,8 @@
 /// <reference types="node" />
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'
-import { canAllow, decide, decisionsFor, Grants, scopeOf, visibleText, type Press } from './confirm'
+import { canAllow, decide, decisionsFor, Grants, scopeOf, type Press } from './confirm'
+import { visibleText } from '../text'
 import { describeError } from './errors'
 import { draftOf, emptyDraft, isLocal, sourceName, validateDraft } from './models'
 import { ERRORS } from './preview/fakeAi.svelte'

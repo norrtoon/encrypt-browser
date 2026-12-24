@@ -1,6 +1,6 @@
 <script lang="ts">
   /* Почему ответа нет и что с этим сделать. Слова сервера недоверенные: свёрнуты и подписаны. */
-  import { visibleText } from './confirm'
+  import { visibleText } from '../text'
   import { describeError, type ErrorAction } from './errors'
   import Icon from './Icon.svelte'
   import type { ChatError, ModelInfo } from './types'
