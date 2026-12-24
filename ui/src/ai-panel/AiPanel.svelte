@@ -109,7 +109,7 @@
       <p class="fine">У ИИ нет доступа к вашим паролям.</p>
     </div>
   {:else}
-    <Chat {messages} {run} {source} {long} {actions} onkey={() => (form = { model })}>
+    <Chat {messages} {run} {model} {long} {actions} onform={() => (form = { model })}>
       {#snippet empty()}
         <div class="start">
           <h2>{context?.enabled ? 'Что сделать с этой страницей?' : 'О чём поговорим?'}</h2>

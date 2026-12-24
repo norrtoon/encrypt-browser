@@ -7,23 +7,23 @@
   import Icon from './Icon.svelte'
   import { parseMarkdown, plainText } from './markdown'
   import MessageView from './MessageView.svelte'
-  import type { AiActions, Message, RunState } from './types'
+  import type { AiActions, Message, ModelInfo, RunState } from './types'
 
   let {
     messages,
     run,
-    source,
+    model,
     long,
     actions,
-    onkey,
+    onform,
     empty,
   }: {
     messages: Message[]
     run: RunState
-    source: string
+    model: ModelInfo
     long: boolean
     actions: AiActions
-    onkey: () => void
+    onform: () => void
     empty: Snippet
   } = $props()
 
@@ -77,7 +77,7 @@
   >
     <div class="content" class:blank={!messages.length} bind:this={content}>
       {#each messages as m (m.id)}
-        <MessageView message={m} {source} {actions} {onkey} canRetry={m === last && run === 'idle'} />
+        <MessageView message={m} {model} {actions} {onform} canRetry={m === last && run === 'idle'} />
       {:else}
         {@render empty()}
       {/each}

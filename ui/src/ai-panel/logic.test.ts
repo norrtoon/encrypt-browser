@@ -1,7 +1,11 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'
 import { canAllow, decide, decisionsFor, Grants, scopeOf, visibleText, type Press } from './confirm'
+import { describeError } from './errors'
 import { draftOf, emptyDraft, isLocal, sourceName, validateDraft } from './models'
-import type { ConfirmKind, ConfirmRequest, ModelInfo } from './types'
+import { ERRORS } from './preview/fakeAi.svelte'
+import type { ConfirmKind, ConfirmRequest, ErrorKind, ModelInfo } from './types'
 
 const base = { id: '1', pageUrl: 'https://aurora.example/tour?id=7' }
 const form = (targetUrl = 'https://aurora.example/send'): ConfirmRequest => ({
@@ -122,7 +126,53 @@ describe('модели', () => {
     expect(validateDraft({ ...d, baseUrl: 'http://lan.example/v1', apiKey: 'k' }, null)).toHaveProperty('baseUrl')
   })
 
-  test.each(['', 'localhost', 'ftp://a.b', 'https://u:p@a.b/v1'])('плохой адрес: %j', (baseUrl) => {
+  test('http только для этого Mac, даже без ключа', () => {
+    const at = (baseUrl: string) => validateDraft({ ...emptyDraft(), kind: 'compatible', model: 'm', baseUrl })
+    for (const host of ['localhost:11434', '127.0.0.1:1234', '[::1]:8080']) expect(at(`http://${host}/v1`)).toEqual({})
+    for (const host of ['127.0.0.2', '192.168.1.5', 'lan.example', 'localhost.evil.example'])
+      expect(at(`http://${host}/v1`)).toHaveProperty('baseUrl')
+    expect(at('https://lan.example/v1')).toEqual({})
+  })
+
+  test.each([
+    '',
+    'localhost',
+    'ftp://a.b',
+    'https://u:p@a.b/v1',
+    'https://a.b/v1?key=1',
+    'https://a.b/v1?',
+    'https://a.b/v1#x',
+  ])('плохой адрес: %j', (baseUrl) => {
     expect(validateDraft({ ...emptyDraft(), kind: 'compatible', model: 'm', baseUrl })).toHaveProperty('baseUrl')
+  })
+})
+
+describe('ошибки', () => {
+  const cloud: ModelInfo = { id: '1', name: 'A', kind: 'anthropic', model: 'claude-x', baseUrl: null, hasKey: true }
+  const local: ModelInfo = { ...cloud, kind: 'compatible', model: 'qwen', baseUrl: 'http://localhost:11434/v1' }
+  const kinds = Object.keys(ERRORS) as ErrorKind[]
+
+  test('виды те же, что в ai-providers', () => {
+    const rust = readFileSync(new URL('../../../crates/ai-providers/src/error.rs', import.meta.url), 'utf8')
+    const body = /pub enum ErrorKind \{\n([\s\S]*?)\n\}/.exec(rust)![1]
+    const names = [...body.matchAll(/^ {4}([A-Z]\w*)/gm)].map(([, n]) => n[0].toLowerCase() + n.slice(1))
+    expect(kinds.toSorted()).toEqual(names.toSorted())
+  })
+
+  test('у каждой есть текст и действие', () => {
+    for (const kind of kinds)
+      for (const model of [cloud, local]) {
+        const view = describeError({ kind }, model)
+        expect(view.title && view.text, kind).toBeTruthy()
+        expect(view.actions.length, kind).toBeGreaterThan(0)
+      }
+  })
+
+  test('действия по делу', () => {
+    const ids = (kind: ErrorKind, model = cloud) => describeError({ kind }, model).actions.map((a) => a.id)
+    expect(ids('auth')[0]).toBe('form')
+    expect(ids('contextTooLong')).toEqual(['newchat'])
+    expect(ids('address')).toEqual(['retry']) // у официального провайдера адрес не меняют
+    expect(ids('address', local)[0]).toBe('form')
   })
 })

@@ -9,7 +9,8 @@
   import AiDock, { DEFAULT_WIDTH } from '../AiDock.svelte'
   import AiPanel from '../AiPanel.svelte'
   import Icon from '../Icon.svelte'
-  import { FakeAi, STATES, type PreviewState } from './fakeAi.svelte'
+  import type { ErrorKind } from '../types'
+  import { ERRORS, FakeAi, STATES, type PreviewState } from './fakeAi.svelte'
   import { PAGE, SUGGESTIONS, SUGGESTIONS_NO_PAGE } from './samples'
 
   const params = new URLSearchParams(location.hash.split('?')[1] ?? '')
@@ -23,14 +24,17 @@
     if (palette) setTheme({ palette: palette.id as PaletteId })
   }
 
-  const start = STATES.find(([id]) => id === params.get('state'))?.[0] ?? 'empty'
+  const KINDS = Object.keys(ERRORS) as ErrorKind[]
+  let errorKind = $state<ErrorKind>(KINDS.find((k) => k === params.get('kind')) ?? 'unavailable')
+  const start: PreviewState =
+    params.get('state') === 'error' ? 'error' : (STATES.find(([id]) => id === params.get('state'))?.[0] ?? 'empty')
   let current = $state<PreviewState>(start)
   let windowWidth = $state(Number(params.get('window')) || 0)
   let width = $state(DEFAULT_WIDTH)
   let open = $state(true)
 
   const create = (state: PreviewState) => {
-    const next = new FakeAi(state)
+    const next = new FakeAi(state, errorKind, params.get('model') ?? undefined)
     next.onclose = () => (open = false)
     return next
   }
@@ -59,8 +63,23 @@
       Состояние
       <select value={current} onchange={(e) => show(e.currentTarget.value as PreviewState)}>
         {#each STATES as [id, label] (id)}<option value={id}>{label}</option>{/each}
+        <option value="error">Ошибка</option>
       </select>
     </label>
+    {#if current === 'error'}
+      <label>
+        Вид
+        <select
+          value={errorKind}
+          onchange={(e) => {
+            errorKind = e.currentTarget.value as ErrorKind
+            show('error')
+          }}
+        >
+          {#each KINDS as kind (kind)}<option value={kind}>{kind}</option>{/each}
+        </select>
+      </label>
+    {/if}
     <label>
       Тема
       <select value={theme.mode} onchange={(e) => setTheme({ mode: e.currentTarget.value as ThemeMode })}>

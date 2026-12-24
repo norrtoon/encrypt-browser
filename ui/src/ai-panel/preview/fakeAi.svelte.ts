@@ -10,6 +10,7 @@ import type {
   ChatSummary,
   ConfirmRequest,
   ConfirmState,
+  ErrorKind,
   Message,
   ModelDraft,
   ModelInfo,
@@ -19,7 +20,7 @@ import type {
   TabContext,
   TestResult,
 } from '../types'
-import { ANSWERS, CODE, PAGE, STAYS } from './samples'
+import { ANSWERS, CODE, PAGE, STAYS, THOUGHTS } from './samples'
 
 export const STATES = [
   ['empty', 'Пустой чат'],
@@ -35,11 +36,27 @@ export const STATES = [
   ['long', 'Длинный чат'],
   ['nomodel', 'Нет модели'],
   ['connect', 'Форма модели'],
-  ['offline', 'Нет сети'],
-  ['auth', 'Неверный ключ'],
-  ['rate', 'Лимит'],
+  ['thinking', 'Размышления'],
 ] as const
-export type PreviewState = (typeof STATES)[number][0]
+
+/** Ошибки: #ai?state=error&kind=billing */
+export const ERRORS: Record<ErrorKind, Omit<ChatError, 'kind'>> = {
+  address: { detail: 'HTTP 404' },
+  auth: { detail: 'invalid x-api-key' },
+  forbidden: { detail: 'Your region is not supported' },
+  billing: { detail: 'Your credit balance is too low to access the API' },
+  rateLimited: { resetAt: '14:32' },
+  modelNotFound: { detail: 'model: claude-opus-5-5' },
+  contextTooLong: { detail: 'prompt is too long: 214031 tokens > 200000 maximum' },
+  refused: {},
+  unavailable: {},
+  interrupted: {},
+  invalidToolCall: {},
+  rejected: { detail: 'messages.3: unexpected role' },
+  invalidRequest: {},
+  protocol: { detail: 'unexpected reply from the server' },
+}
+export type PreviewState = (typeof STATES)[number][0] | 'error'
 
 const MODELS: ModelInfo[] = [
   { id: 'm1', name: 'Claude Opus 5.5', kind: 'anthropic', model: 'claude-opus-5-5', baseUrl: null, hasKey: true },
@@ -81,10 +98,10 @@ export class FakeAi {
   /** Пропустить паузы: сценарий превью сразу встаёт в нужное состояние. */
   #instant = false
 
-  constructor(state: PreviewState) {
+  constructor(state: PreviewState, error: ErrorKind = 'unavailable', modelId = 'm1') {
     if (state === 'nomodel' || state === 'connect') return
     this.models = MODELS.map((m) => ({ ...m }))
-    this.modelId = 'm1'
+    this.modelId = modelId
     if (state === 'empty') return
     this.chatId = 'c1'
     this.#instant = true
@@ -128,10 +145,14 @@ export class FakeAi {
           ]
         }
         break
-      case 'offline':
-      case 'auth':
-      case 'rate':
-        this.failure = state === 'rate' ? { kind: 'rate', resetAt: '14:32' } : { kind: state }
+      case 'thinking':
+        this.#say('Какой маршрут выбрать новичку?', ANSWERS.short)
+        ;(this.messages.at(-1) as AssistantMessage).parts.unshift({ type: 'thinking', text: THOUGHTS })
+        this.messages.push({ id: nextId(), role: 'user', text: 'А если с детьми?' })
+        this.messages.push({ id: nextId(), role: 'assistant', parts: [{ type: 'thinking', text: THOUGHTS }], status: 'streaming' })
+        break
+      case 'error':
+        this.failure = { kind: error, ...ERRORS[error] }
         this.send('Кратко перескажи страницу')
         break
       case 'acting':
@@ -183,6 +204,7 @@ export class FakeAi {
     try {
       await this.#pause(400, abort.signal)
       if (this.failure) {
+        if (this.failure.kind === 'interrupted') m.parts.push({ type: 'text', text: ANSWERS.short.slice(0, 90) })
         m.status = 'error'
         m.error = this.failure
       } else {

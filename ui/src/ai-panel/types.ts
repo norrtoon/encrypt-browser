@@ -61,17 +61,35 @@ export type ConfirmKind = ConfirmRequest['kind']
 export type Decision = 'once' | 'site' | 'deny'
 export type ConfirmState = 'pending' | 'once' | 'site' | 'denied' | 'cancelled'
 
-export type ErrorKind = 'offline' | 'auth' | 'rate' | 'other'
+/** Виды ошибок `ErrorKind` из crates/ai-providers/src/error.rs, с маленькой буквы. */
+export type ErrorKind =
+  | 'address'
+  | 'auth'
+  | 'forbidden'
+  | 'billing'
+  | 'rateLimited'
+  | 'modelNotFound'
+  | 'contextTooLong'
+  | 'refused'
+  | 'unavailable'
+  | 'interrupted'
+  | 'invalidToolCall'
+  | 'rejected'
+  | 'invalidRequest'
+  | 'protocol'
 
 export interface ChatError {
   kind: ErrorKind
   /** Для лимита: время сброса («14:32»). Без обратного отсчёта, чтобы не держать таймер. */
   resetAt?: string
-  message?: string
+  /** Подробность от сервера, на английском. Недоверенный текст. */
+  detail?: string
 }
 
 export type Part =
   | { type: 'text'; text: string }
+  /** Ход размышлений. Текст бывает пустым: не все провайдеры его отдают. */
+  | { type: 'thinking'; text: string }
   | { type: 'steps'; steps: Step[] }
   | { type: 'confirm'; request: ConfirmRequest; state: ConfirmState }
 

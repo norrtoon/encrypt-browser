@@ -1,47 +1,31 @@
 <script lang="ts">
-  /* Почему ответа нет и что с этим сделать. */
+  /* Почему ответа нет и что с этим сделать. Слова сервера недоверенные: свёрнуты и подписаны. */
+  import { visibleText } from './confirm'
+  import { describeError, type ErrorAction } from './errors'
   import Icon from './Icon.svelte'
-  import type { IconName } from './icons'
-  import type { ChatError, ErrorKind } from './types'
+  import type { ChatError, ModelInfo } from './types'
 
-  let {
-    error,
-    source,
-    onretry,
-    onkey,
-  }: { error: ChatError; source: string; onretry: () => void; onkey: () => void } = $props()
+  let { error, model, onaction }: { error: ChatError; model: ModelInfo; onaction: (action: ErrorAction) => void } =
+    $props()
 
-  const ICON: Record<ErrorKind, IconName> = { offline: 'offline', auth: 'key', rate: 'clock', other: 'warning' }
-  const title = $derived(
-    {
-      offline: 'Нет подключения к сети',
-      auth: `${source} не принимает ключ`,
-      rate: `Лимит запросов ${source} исчерпан`,
-      other: 'Модель не ответила',
-    }[error.kind],
-  )
-  const text = $derived(
-    {
-      offline: 'Проверьте интернет и повторите запрос.',
-      auth: 'Ключ неверный или отозван. Введите новый.',
-      rate: error.resetAt
-        ? `Он сбросится в ${error.resetAt}. Можно подождать или выбрать другую модель в шапке.`
-        : 'Подождите немного или выберите другую модель в шапке.',
-      other: error.message ?? 'Попробуйте ещё раз.',
-    }[error.kind],
-  )
+  const view = $derived(describeError(error, model))
 </script>
 
-<div class="notice" role="alert">
-  <span class="mark"><Icon name={ICON[error.kind]} /></span>
-  <div>
-    <p class="title">{title}</p>
-    <p>{text}</p>
+<div class="notice" class:calm={view.calm} role="alert">
+  <span class="mark"><Icon name={view.icon} /></span>
+  <div class="body">
+    <p class="title">{view.title}</p>
+    <p>{view.text}</p>
+    {#if error.detail}
+      <details>
+        <summary>Что ответил сервер</summary>
+        <p class="detail">{visibleText(error.detail)}</p>
+      </details>
+    {/if}
     <div class="buttons">
-      {#if error.kind === 'auth'}
-        <button type="button" class="btn" onclick={onkey}>Изменить ключ</button>
-      {/if}
-      <button type="button" class="btn" class:quiet={error.kind === 'auth'} onclick={onretry}>Повторить</button>
+      {#each view.actions as a, i (a.id)}
+        <button type="button" class="btn" class:quiet={i > 0} onclick={() => onaction(a.id)}>{a.label}</button>
+      {/each}
     </div>
   </div>
 </div>
@@ -56,14 +40,28 @@
     background: var(--danger-soft);
   }
 
+  .calm {
+    border-color: var(--border-strong);
+    background: var(--fill-hover);
+  }
+
   .mark {
     padding-top: 1px;
     color: var(--danger-text);
   }
 
+  .calm .mark {
+    color: var(--text-secondary);
+  }
+
+  .body {
+    min-width: 0;
+  }
+
   p {
     margin: 0;
     color: var(--text-secondary);
+    overflow-wrap: anywhere;
   }
 
   .title {
@@ -71,8 +69,26 @@
     font-weight: var(--weight-semibold);
   }
 
+  details {
+    margin-top: var(--space-2);
+    font-size: var(--text-sm);
+  }
+
+  summary {
+    width: fit-content;
+    border-radius: var(--radius-xs);
+    color: var(--text-secondary);
+  }
+
+  .detail {
+    margin-top: var(--space-1);
+    font-family: var(--font-mono);
+    white-space: pre-wrap;
+  }
+
   .buttons {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--space-2);
     margin-top: var(--space-3);
   }

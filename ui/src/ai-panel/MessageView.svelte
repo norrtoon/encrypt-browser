@@ -5,15 +5,16 @@
   import Icon from './Icon.svelte'
   import Markdown from './Markdown.svelte'
   import Steps from './Steps.svelte'
-  import type { AiActions, Message } from './types'
+  import Thinking from './Thinking.svelte'
+  import type { AiActions, Message, ModelInfo } from './types'
 
   let {
     message,
-    source,
+    model,
     canRetry,
     actions,
-    onkey,
-  }: { message: Message; source: string; canRetry: boolean; actions: AiActions; onkey: () => void } = $props()
+    onform,
+  }: { message: Message; model: ModelInfo; canRetry: boolean; actions: AiActions; onform: () => void } = $props()
 
   const answer = $derived(
     message.role === 'assistant'
@@ -29,6 +30,8 @@
     {#each message.parts as part, i (i)}
       {#if part.type === 'text'}
         <Markdown text={part.text} onlink={actions.onlink} oncopy={actions.oncopy} />
+      {:else if part.type === 'thinking'}
+        <Thinking text={part.text} active={message.status === 'streaming' && i === message.parts.length - 1} />
       {:else if part.type === 'steps'}
         <Steps steps={part.steps} />
       {:else}
@@ -43,8 +46,13 @@
     {#if message.status === 'streaming' && !message.parts.length}
       <p class="waiting">Думаю…</p>
     {:else if message.status === 'error' && message.error}
-      <ErrorNotice error={message.error} {source} onretry={() => actions.onretry(message.id)} {onkey} />
-    {:else if message.status === 'stopped' && (message.parts.at(-1)?.type ?? 'text') === 'text'}
+      <ErrorNotice
+        error={message.error}
+        {model}
+        onaction={(action) =>
+          action === 'form' ? onform() : action === 'newchat' ? actions.onnewchat() : actions.onretry(message.id)}
+      />
+    {:else if message.status === 'stopped' && ['text', 'thinking'].includes(message.parts.at(-1)?.type ?? 'text')}
       <p class="stopped">Остановлено</p>
     {/if}
 
