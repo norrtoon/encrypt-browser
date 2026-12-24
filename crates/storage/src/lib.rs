@@ -4,6 +4,7 @@
 //! передают (`encrypt_core::tabs::Window::private`).
 
 mod db;
+pub mod history;
 pub mod session;
 pub mod settings;
 #[cfg(test)]

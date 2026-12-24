@@ -14,6 +14,7 @@ use std::{fmt, fs, io};
 use encrypt_core::session::SavedWindow;
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 
+use crate::history::History;
 use crate::session::{self, Sessions};
 use crate::settings::{self, Settings, Values};
 
@@ -84,6 +85,10 @@ impl Storage {
 
     pub fn settings(&self) -> Settings {
         Settings::new(self.clone())
+    }
+
+    pub fn history(&self) -> History {
+        History::new(self.clone())
     }
 
     pub fn sessions(&self) -> Sessions {

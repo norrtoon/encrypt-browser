@@ -9,7 +9,7 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use cef::*;
 use encrypt_core::closed::{Closed, ClosedStack};
@@ -27,6 +27,7 @@ use super::scheme;
 use crate::Config;
 use crate::ui_url::{DEV_ORIGIN_SWITCH, is_ui_url, origin_of};
 
+mod history;
 mod settings;
 
 use settings::{Preferences, SettingsClient, new_tab_url};
@@ -92,6 +93,8 @@ struct TabView {
     /// Переход из адресной строки, на который сайт ещё не ответил.
     navigating: bool,
     theme: ThemeColor,
+    /// Посещение, записанное в историю последним.
+    last_visit: Option<history::LastVisit>,
 }
 
 /// Задал ли сайт цвет сам (`theme-color`). Цвет значка нужен, только если не задал.
@@ -600,6 +603,7 @@ fn add_tab(window_id: WindowId, tab: Tab, at: Insert, activate: bool) {
             browser: None,
             navigating: false,
             theme: ThemeColor::Unknown,
+            last_visit: None,
         });
         window.strip.insert(tab, at, activate);
     }
@@ -1683,6 +1687,7 @@ pub fn new_app(config: Config) -> App {
 /// Открывает базу профиля и читает настройки.
 fn open_storage(profile_dir: Option<&PathBuf>) {
     let storage = Storage::open(profile_dir.map(PathBuf::as_path));
+    storage.history().remove_expired(SystemTime::now());
     let prefs = settings::load(storage.settings());
     let mut state = state();
     state.prefs = prefs;
@@ -2523,7 +2528,7 @@ wrap_display_handler! {
     impl DisplayHandler {
         fn on_address_change(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             url: Option<&CefString>,
         ) {
@@ -2542,6 +2547,7 @@ wrap_display_handler! {
             }
             let new_tab = is_new_tab_url(&url).then(|| url.clone());
             set_tab_url(id, url);
+            history::address_changed(id, browser);
             if let Some(url) = new_tab {
                 settings::new_tab_opened(id, &url);
             }
@@ -2566,6 +2572,7 @@ wrap_display_handler! {
             if let Some(window) = window {
                 window.set_title(Some(&CefString::from(title.as_str())));
             }
+            history::title_changed(id, &title);
             update_tab(id, |tab| tab.title = title);
         }
 
