@@ -80,6 +80,23 @@ fn ai_has_no_access_to_passwords() {
     }
 }
 
+/// Через `platform` доступна Связка ключей.
+///
+/// `ai-tools` (и через него `mcp`) пока видит `platform` транзитивно, через `engine`
+/// и `storage`: для них проверяется, что других путей нет. Прямая зависимость
+/// запрещена всем.
+#[test]
+fn ai_has_no_access_to_platform() {
+    let mut g = workspace_graph();
+    assert_not_depends(&g, "ai-providers", "platform");
+    for known in ["engine", "storage"] {
+        g.get_mut(known).expect("known crate").remove("platform");
+    }
+    for krate in ["ai-tools", "mcp"] {
+        assert_not_depends(&g, krate, "platform");
+    }
+}
+
 #[test]
 fn engine_independent_crates() {
     let g = workspace_graph();
