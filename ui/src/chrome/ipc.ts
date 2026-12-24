@@ -8,6 +8,7 @@
  *
  * Механизм и проверки безопасности описаны в docs/ipc.md.
  */
+import type { Suggestion } from '../suggest/suggest'
 import type { ThemeSettings } from '../theme/theme'
 
 /** Вкладка, как её присылает ядро (`encrypt_core::tabs::Tab`). */
@@ -48,6 +49,14 @@ export type Command =
   | { type: 'SetTabMuted'; id: number; muted: boolean }
   /** Меню вкладки в точке интерфейса (пункты показывает и выполняет ядро). */
   | { type: 'ShowTabMenu'; id: number; x: number; y: number }
+  /** Фокус пришёл в адресную строку или ушёл из неё: пока он там, нужны подсказки. */
+  | { type: 'EditAddress'; editing: boolean }
+  | { type: 'Suggest'; request: number; text: string }
+  /** Подсказка номер `index` из списка `batch` (событие `Suggestions`). */
+  | { type: 'OpenSuggestion'; batch: number; index: number; newTab: boolean }
+  /** Окошко поверх страницы (popup.ts), место — в координатах интерфейса. */
+  | { type: 'ShowPopup'; x: number; y: number; width: number; height: number }
+  | { type: 'HidePopup' }
 
 export type IpcEvent =
   | {
@@ -73,6 +82,10 @@ export type IpcEvent =
   | { type: 'AddressUnsupported' }
   /** Тему сменили в настройках. */
   | { type: 'ThemeChanged'; theme: Pick<ThemeSettings, 'mode' | 'palette' | 'customAccent' | 'siteTint'> }
+  /** Подсказки к запросу `request`. Приходят ещё раз, если за это время удалили историю. */
+  | { type: 'Suggestions'; request: number; batch: number; items: Omit<Suggestion, 'id'>[] }
+  /** Ядро спрятало окошко: окно подвинули, сменили его размер или режим. */
+  | { type: 'PopupHidden' }
 
 interface Bridge {
   send(json: string): void

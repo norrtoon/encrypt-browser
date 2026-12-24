@@ -2,6 +2,7 @@
   import AddressBar from './AddressBar.svelte'
   import BlockerBadge from './BlockerBadge.svelte'
   import IconButton from './IconButton.svelte'
+  import type { Suggestions } from '../suggest/suggestions.svelte'
   import type { NavSlots, TabData } from './types'
   import { internalPage } from './url'
 
@@ -14,6 +15,7 @@
     onnavigate,
     onbookmark,
     onblocker,
+    suggestions,
     prompt,
     marks,
     tools,
@@ -26,6 +28,7 @@
     onnavigate: (input: string) => void
     onbookmark?: () => void
     onblocker?: () => void
+    suggestions?: Suggestions
   } = $props()
 
   /** Пользователь печатает адрес: запрос разрешения уступает место и потом вернётся. */
@@ -60,7 +63,7 @@
   >
     {#if prompt && !typing}<div class="prompt">{@render prompt()}</div>{/if}
     {#key tab?.id}
-      <AddressBar bind:this={address} url={tab?.url ?? ''} {onnavigate}>
+      <AddressBar bind:this={address} url={tab?.url ?? ''} {suggestions} {onnavigate}>
         {#snippet trailing()}
           {@render marks?.()}
           {#if tab?.url && onblocker}

@@ -3,11 +3,17 @@
   // навигации (40) с линией снизу (1). Высота вьюшки (81) задана в ядре: UI_BAR_HEIGHT в
   // crates/engine/src/mac/browser.rs.
   import BrowserChrome from './chrome/BrowserChrome.svelte'
-  import { onEvent } from './chrome/ipc'
+  import { onEvent, send } from './chrome/ipc'
+  import { Popup } from './chrome/popup'
   import { actions, browser } from './chrome/tabs.svelte'
+  import SuggestionPopup from './suggest/SuggestionPopup.svelte'
+  import { Suggestions } from './suggest/suggestions.svelte'
   import { setTheme } from './theme/theme'
 
   let chrome: ReturnType<typeof BrowserChrome> | undefined = $state()
+
+  const popup = new Popup(send)
+  const suggestions = new Suggestions(send, popup, SuggestionPopup)
 
   // Ядро просит фокус в адресной строке (Cmd+T, Cmd+L), не приняло введённый адрес или
   // сообщает новую тему из настроек.
@@ -17,6 +23,7 @@
       else if (event.type === 'AddressUnsupported') chrome?.rejectAddress()
       else if (event.type === 'TabDropped') chrome?.placeTab(String(event.id), event.x)
       else if (event.type === 'ThemeChanged') setTheme(event.theme)
+      else suggestions.receive(event)
     }),
   )
 </script>
@@ -29,6 +36,7 @@
   layout="horizontal"
   sidebarCollapsed={false}
   fullscreen={browser.fullscreen}
+  {suggestions}
   {actions}
 />
 

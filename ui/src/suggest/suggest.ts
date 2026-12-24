@@ -1,5 +1,8 @@
 /** Подсказки адресной строки: данные, размеры списка и выделение совпадений. */
 
+import { urlParts } from '../chrome/url'
+import { visibleText } from '../text'
+
 /** Источники как в crates/search/src/suggest.rs; `search` — запрос поисковику. */
 export type SuggestionKind = 'search' | 'history' | 'bookmark' | 'tab'
 
@@ -17,6 +20,19 @@ export const MAX_ROWS = 8
 export const ROW_HEIGHT = 36
 /** Высота списка для ядра: строки, отступы 4 + 4 и рамка 1 + 1. */
 export const listHeight = (rows: number) => (rows ? Math.min(MAX_ROWS, rows) * ROW_HEIGHT + 10 : 0)
+
+/** Адрес для показа: `%D0%B1` читается как «б», невидимые символы видны. */
+export function address(url: string): string {
+  const parts = urlParts(url)
+  if (!parts) return url
+  let { rest } = parts
+  try {
+    rest = visibleText(decodeURI(rest))
+  } catch {
+    // Закодировано не в UTF-8: оставляем как есть.
+  }
+  return parts.host + rest
+}
 
 export interface Piece {
   text: string

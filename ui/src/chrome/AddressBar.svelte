@@ -3,9 +3,11 @@
    * Адресная строка. В покое: замок, домен выделен, остальной адрес приглушён.
    * У страниц самого браузера вместо замка пометка «Encrypt» и название страницы.
    * При фокусе — полный URL, выделенный целиком. Enter → onnavigate, Esc — отмена.
+   * Стрелки выбирают подсказку, Enter открывает выбранную, Esc сначала закрывает список.
    * Если адрес не поддерживается (`reject`), ввод остаётся в поле с пояснением справа.
    */
-  import type { Snippet } from 'svelte'
+  import { onDestroy, type Snippet } from 'svelte'
+  import type { Suggestions } from '../suggest/suggestions.svelte'
   import Icon from './Icon.svelte'
   import { internalPage, urlParts } from './url'
 
@@ -13,6 +15,7 @@
     url,
     compact = false,
     autofocus = false,
+    suggestions,
     onnavigate,
     trailing,
   }: {
@@ -21,12 +24,15 @@
     compact?: boolean
     /** Сфокусироваться при появлении (новая вкладка). */
     autofocus?: boolean
+    /** Список под строкой. */
+    suggestions?: Suggestions
     onnavigate: (input: string) => void
     /** Кнопки справа внутри поля (блокировщик, закладка). */
     trailing?: Snippet
   } = $props()
 
   let input: HTMLInputElement
+  let bar: HTMLElement
   let editing = $state(false)
   let draft = $state('')
   /** Ввод отклонён: показываем его, а не адрес страницы, даже без фокуса. */
@@ -56,26 +62,43 @@
     if (editing) return
     if (!rejected) draft = url
     editing = true
+    suggestions?.start(() => bar.getBoundingClientRect())
     // Выделить весь адрес после того, как значение подставлено.
     queueMicrotask(() => input.select())
   }
 
   function stopEditing() {
+    if (!editing) return
     editing = false
+    suggestions?.stop()
   }
+  // Сменилась вкладка: поле исчезает без события blur.
+  onDestroy(stopEditing)
 
   function onkeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter') {
+    // Enter, Esc и стрелки сейчас относятся к составлению иероглифа.
+    if (e.isComposing) return
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && suggestions?.open) {
+      e.preventDefault()
+      suggestions.move(e.key === 'ArrowDown' ? 1 : -1)
+    } else if (e.key === 'Enter' && suggestions?.pick(e.metaKey)) {
+      e.preventDefault()
+      rejected = false
+      input.blur()
+    } else if (e.key === 'Escape' && suggestions?.open) {
+      e.preventDefault()
+      suggestions.close()
+    } else if (e.key === 'Enter') {
       e.preventDefault()
       const value = draft.trim()
-      editing = false
+      stopEditing()
       rejected = false
       input.blur()
       if (value) onnavigate(value)
     } else if (e.key === 'Escape') {
       e.preventDefault()
       draft = url
-      editing = false
+      stopEditing()
       rejected = false
       input.blur()
     }
@@ -86,7 +109,7 @@
   })
 </script>
 
-<div class="address" class:editing class:rejected class:compact>
+<div bind:this={bar} class="address" class:editing class:rejected class:compact>
   <span class="lead" class:own={internal && !showDraft} aria-hidden="true">
     {#if showDraft || !parts}
       <Icon name="search" size={14} />
@@ -105,6 +128,7 @@
       oninput={(e) => {
         draft = e.currentTarget.value
         rejected = false
+        suggestions?.input(draft)
       }}
       onfocus={startEditing}
       onblur={stopEditing}
@@ -127,6 +151,11 @@
 
   {#if rejected}
     <span class="error" id="address-error" role="alert">Адрес не поддерживается</span>
+  {/if}
+
+  {#if suggestions}
+    <!-- Список в другом окошке, связать его с полем через ARIA нельзя. -->
+    <span class="sr-only" role="status">{editing ? suggestions.spoken : ''}</span>
   {/if}
 
   {#if trailing}
@@ -254,6 +283,15 @@
     padding-right: var(--space-2);
     color: var(--danger-text);
     font-size: var(--text-sm);
+  }
+
+  /* Точнее, чем `.address > *`: иначе строка заняла бы место в поле. */
+  .address > .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .trailing {

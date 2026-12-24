@@ -13,6 +13,7 @@
   import Sidebar from './Sidebar.svelte'
   import SiteTint from './SiteTint.svelte'
   import TabStrip from './TabStrip.svelte'
+  import type { Suggestions } from '../suggest/suggestions.svelte'
   import type { ChromeActions, NavSlots, TabData, TabGroup, TabLayout } from './types'
 
   let {
@@ -23,6 +24,7 @@
     sidebarCollapsed,
     aiPanelOpen = false,
     fullscreen = false,
+    suggestions,
     actions,
     nav: slots = {},
     page,
@@ -35,6 +37,8 @@
     aiPanelOpen?: boolean
     /** Окно во весь экран: место под «светофор» не нужно. */
     fullscreen?: boolean
+    /** Подсказки адресной строки; в превью их нет. */
+    suggestions?: Suggestions
     actions: ChromeActions
     nav?: NavSlots
     page?: Snippet
@@ -103,6 +107,7 @@
           onnavigate={actions.onnavigate}
           onbookmark={actions.onbookmark}
           onblocker={actions.onblocker}
+          {suggestions}
           {...slots}
         />
       </div>

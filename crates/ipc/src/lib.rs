@@ -56,6 +56,29 @@ pub enum Command {
     NewWindow,
     /// Открыть последнюю закрытую вкладку или окно (Cmd+Shift+T).
     ReopenClosed,
+    /// Фокус пришёл в адресную строку или ушёл из неё: пока он там, нужны подсказки.
+    EditAddress {
+        editing: bool,
+    },
+    /// Подобрать подсказки к тексту. Ответ — [`Event::Suggestions`] с тем же `request`.
+    Suggest {
+        request: u32,
+        text: String,
+    },
+    /// Открыть подсказку номер `index` из списка `batch` ([`Event::Suggestions`]).
+    OpenSuggestion {
+        batch: u64,
+        index: usize,
+        new_tab: bool,
+    },
+    /// Показать окошко интерфейса поверх страницы в этом месте окна (docs/suggestions.md).
+    ShowPopup {
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    },
+    HidePopup,
     CloseTab {
         id: TabId,
     },
@@ -115,6 +138,34 @@ pub enum Event {
     AddressUnsupported,
     /// Тему сменили в настройках. С какой темой интерфейс открывается, сказано в его адресе.
     ThemeChanged { theme: ThemeSettings },
+    /// Подсказки к тексту запроса `request`, лучшие сначала. Список с тем же `request`
+    /// приходит ещё раз, если за это время удалили историю; `batch` у каждого свой.
+    Suggestions {
+        request: u32,
+        batch: u64,
+        items: Vec<SuggestionItem>,
+    },
+    /// Ядро спрятало окошко: окно подвинули, сменили его размер или режим.
+    PopupHidden,
+}
+
+/// Подсказка адресной строки.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestionItem {
+    pub kind: SuggestionKind,
+    /// Недоверенный текст страницы.
+    pub title: String,
+    pub url: String,
+    /// Значок есть только у открытых вкладок.
+    pub favicon: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SuggestionKind {
+    History,
+    Bookmark,
+    Tab,
 }
 
 /// Ошибка разбора сообщения от UI.
@@ -206,6 +257,18 @@ mod tests {
         assert_eq!(
             Command::decode(r#"{"type":"NewWindow"}"#).ok(),
             Some(Command::NewWindow)
+        );
+        assert_eq!(
+            Command::decode(r#"{"type":"OpenSuggestion","batch":2,"index":0,"newTab":true}"#).ok(),
+            Some(Command::OpenSuggestion {
+                batch: 2,
+                index: 0,
+                new_tab: true
+            })
+        );
+        assert!(
+            Command::decode(r#"{"type":"OpenSuggestion","batch":2,"index":-1,"newTab":true}"#)
+                .is_err()
         );
         assert_eq!(
             Command::decode(r#"{"type":"ReopenClosed"}"#).ok(),
@@ -328,6 +391,21 @@ mod tests {
         assert_eq!(
             Event::AddressUnsupported.encode(),
             r#"{"type":"AddressUnsupported"}"#
+        );
+        let item = SuggestionItem {
+            kind: SuggestionKind::Tab,
+            title: "A".into(),
+            url: "https://a.b/".into(),
+            favicon: None,
+        };
+        let suggestions = Event::Suggestions {
+            request: 1,
+            batch: 2,
+            items: vec![item],
+        };
+        assert_eq!(
+            suggestions.encode(),
+            r#"{"type":"Suggestions","request":1,"batch":2,"items":[{"kind":"tab","title":"A","url":"https://a.b/","favicon":null}]}"#
         );
         let theme = ThemeSettings::default();
         assert_eq!(

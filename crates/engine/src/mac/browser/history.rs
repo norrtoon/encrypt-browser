@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use encrypt_core::theme::ThemeSettings;
 use encrypt_ipc::history::{HistoryCommand, HistoryEntry, HistoryEvent, Place, Removed, TimeRange};
+use encrypt_storage::NotErased;
 use encrypt_storage::history::{Cursor, Filter, Found, History, Period, Visit, is_recorded};
 
 use super::*;
@@ -230,13 +231,21 @@ pub(super) fn message_received(tab: TabId, json: &str) {
             });
         }
         HistoryCommand::Remove { id } => {
-            history.remove(id, |url, at| removed(Removed::Row { url, at }));
+            history.remove(id, move |result| {
+                // `None` — записи уже нет: о ней сообщили, когда удаляли.
+                let what = result.map(|row| row.map(|(url, at)| Removed::Row { url, at }));
+                removed(tab, what);
+            });
         }
         HistoryCommand::RemoveSite { site } => {
-            history.remove_site(site.clone(), || removed(Removed::Site { site }));
+            history.remove_site(site.clone(), move |result| {
+                removed(tab, result.map(|()| Some(Removed::Site { site })));
+            });
         }
         HistoryCommand::RemoveRange { range } => {
-            history.remove_period(period(range), || removed(Removed::Range));
+            history.remove_period(period(range), move |result| {
+                removed(tab, result.map(|()| Some(Removed::Range)));
+            });
         }
         HistoryCommand::Open { url, new_tab } => open(tab, &url, new_tab),
     }
@@ -282,15 +291,21 @@ fn reply(tab: TabId, event: &HistoryEvent) {
     post_task(ThreadId::UI, Some(&mut task));
 }
 
-/// Сообщает об удалении всем страницам истории: она бывает открыта в нескольких окнах.
-/// Ответы на запросы идут тем же путём, поэтому старый список после удаления не придёт.
-fn removed(what: Removed) {
+/// Сообщает об удалении всем страницам истории: она бывает открыта в нескольких окнах. Если
+/// удалить не вышло, об этом узнаёт только вкладка `tab`, где удаляли. Ответы на запросы идут
+/// тем же путём, поэтому старый список после удаления не придёт.
+fn removed(tab: TabId, result: Result<Option<Removed>, NotErased>) {
+    let what = match result {
+        Ok(Some(what)) => what,
+        Ok(None) => return,
+        Err(NotErased) => return reply(tab, &HistoryEvent::NotRemoved),
+    };
     let mut task = SendTask::new(None, HistoryEvent::Removed { what }.encode());
     post_task(ThreadId::UI, Some(&mut task));
 }
 
 wrap_task! {
-    // `tab` — кому; `None` — всем страницам истории.
+    // `tab` — кому; `None` — всем страницам истории: записи удалены.
     struct SendTask {
         tab: Option<u64>,
         event: String,
@@ -300,7 +315,10 @@ wrap_task! {
         fn execute(&self) {
             let tabs = match self.tab {
                 Some(tab) => vec![TabId(tab)],
-                None => pages::tabs(OwnPage::History),
+                None => {
+                    suggest::history_changed();
+                    pages::tabs(OwnPage::History)
+                }
             };
             for tab in tabs {
                 send(tab, &self.event);

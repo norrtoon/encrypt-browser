@@ -5,8 +5,8 @@
    */
   import Favicon from '../chrome/Favicon.svelte'
   import Icon from '../chrome/Icon.svelte'
-  import { displayTitle, urlParts } from '../chrome/url'
-  import { listHeight, mark, MAX_ROWS, ROW_HEIGHT, type Suggestion } from './suggest'
+  import { displayTitle } from '../chrome/url'
+  import { address, listHeight, mark, MAX_ROWS, ROW_HEIGHT, type Suggestion } from './suggest'
 
   let {
     items,
@@ -24,10 +24,6 @@
     onpick: (item: Suggestion, options: { newTab: boolean }) => void
   } = $props()
 
-  const address = (url: string) => {
-    const p = urlParts(url)
-    return p ? p.host + p.rest : url
-  }
 </script>
 
 {#snippet marked(text: string)}{#each mark(text, query) as piece, i (i)}{#if piece.hit}<b>{piece.text}</b

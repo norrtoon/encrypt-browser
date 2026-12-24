@@ -29,8 +29,10 @@ use crate::ui_url::{DEV_ORIGIN_SWITCH, is_ui_url, origin_of};
 
 mod history;
 mod pages;
+mod popup;
 mod session;
 mod settings;
+mod suggest;
 
 use pages::PageClient;
 pub use pages::open_page;
@@ -135,6 +137,8 @@ struct WindowState {
     window_fullscreen_for_content: bool,
     /// Области полосы вкладок, за которые перетаскивается окно.
     drag_regions: Vec<DraggableRegion>,
+    /// Окошко интерфейса поверх страницы. Появляется, когда впервые понадобилось.
+    popup: Option<popup::Popup>,
     /// Номер показанной подсказки: устаревшие задачи новую подсказку не трогают.
     hint: u64,
 }
@@ -153,6 +157,7 @@ impl WindowState {
             content_fullscreen: false,
             window_fullscreen_for_content: false,
             drag_regions: Vec::new(),
+            popup: None,
             hint: 0,
         }
     }
@@ -183,6 +188,9 @@ struct State {
     ids: IdGen,
     /// Закрытые вкладки и окна для Cmd+Shift+T.
     closed: ClosedStack,
+    /// Подсказки той адресной строки, где стоит фокус, и сколько раз он там был.
+    suggestions: Option<suggest::Session>,
+    suggestion_sessions: u64,
     /// Цвета значков сайтов.
     icon_colors: IconColors,
     prefs: Preferences,
@@ -1370,7 +1378,12 @@ fn command_tab(command: &Command) -> Option<TabId> {
         | Command::Navigate { .. }
         | Command::NewTab { .. }
         | Command::NewWindow
-        | Command::ReopenClosed => None,
+        | Command::ReopenClosed
+        | Command::EditAddress { .. }
+        | Command::Suggest { .. }
+        | Command::OpenSuggestion { .. }
+        | Command::ShowPopup { .. }
+        | Command::HidePopup => None,
     }
 }
 
@@ -1416,32 +1429,8 @@ fn handle_command(window: WindowId, command: Command) {
             pages::show(window, page, &pages::themed_url(page));
         }
         Command::Navigate { url } => {
-            let Some(url) = address_to_open(window, &url) else {
-                return;
-            };
-            if pages::replace_active(window, &url) {
-                return;
-            }
-            let Some(mut browser) = active_browser(window) else {
-                return;
-            };
-            // Адрес показываем сразу, как Chrome: CEF сообщит о нём (`on_address_change`),
-            // только когда сайт ответит, а до того вкладка считалась бы пустой.
-            let tab = state()
-                .window(window)
-                .and_then(|window| window.strip.active_tab());
-            if let Some(id) = tab {
-                with_view(id, |view| view.restored = false);
-                set_navigating(id, true);
-                set_tab_url(id, url.clone());
-            }
-            if let Some(frame) = browser.main_frame() {
-                frame.load_url(Some(&CefString::from(url.as_str())));
-            }
-            // Как в Chrome: после ввода адреса фокус уходит на страницу (прокрутка
-            // клавишами, ввод на сайте).
-            if let Some(view) = browser_view_get_for_browser(Some(&mut browser)) {
-                view.request_focus();
+            if let Some(url) = address_to_open(window, &url) {
+                navigate(window, &url);
             }
         }
         Command::NewTab { url } => {
@@ -1462,6 +1451,59 @@ fn handle_command(window: WindowId, command: Command) {
         Command::DropTab { id, x, y } => drop_tab(id, x, y),
         Command::SetTabMuted { id, muted } => set_tab_muted(id, muted),
         Command::ShowTabMenu { id, x, y } => show_tab_menu(id, x, y),
+        Command::EditAddress { editing: true } => suggest::start(window),
+        Command::EditAddress { editing: false } => suggest::stop(window),
+        Command::Suggest { request, text } => suggest::query(window, request, text),
+        Command::OpenSuggestion {
+            batch,
+            index,
+            new_tab,
+        } => suggest::open(window, batch, index, new_tab),
+        Command::ShowPopup {
+            x,
+            y,
+            width,
+            height,
+        } => popup::show(
+            window,
+            Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+        ),
+        Command::HidePopup => {
+            popup::hide(window);
+        }
+    }
+}
+
+/// Открывает адрес в активной вкладке окна.
+fn navigate(window: WindowId, url: &str) {
+    if pages::replace_active(window, url) {
+        return;
+    }
+    let Some(mut browser) = active_browser(window) else {
+        return;
+    };
+    // Адрес показываем сразу, как Chrome: CEF сообщит о нём (`on_address_change`),
+    // только когда сайт ответит, а до того вкладка считалась бы пустой.
+    let tab = state()
+        .window(window)
+        .and_then(|window| window.strip.active_tab());
+    if let Some(id) = tab {
+        with_view(id, |view| view.restored = false);
+        set_navigating(id, true);
+        set_tab_url(id, url.to_owned());
+    }
+    if let Some(frame) = browser.main_frame() {
+        frame.load_url(Some(&CefString::from(url)));
+    }
+    // Как в Chrome: после ввода адреса фокус уходит на страницу (прокрутка
+    // клавишами, ввод на сайте).
+    if let Some(view) = browser_view_get_for_browser(Some(&mut browser)) {
+        view.request_focus();
     }
 }
 
@@ -1900,7 +1942,7 @@ fn create_window(init: WindowInit) -> WindowId {
         Some(&ui_settings),
         None,
         None,
-        Some(&mut UiViewDelegate::new()),
+        Some(&mut UiViewDelegate::new(id.0)),
     );
     let mut window_delegate = EncryptWindowDelegate::new(
         id.0,
@@ -2110,6 +2152,9 @@ wrap_window_delegate! {
 
         fn on_window_activation_changed(&self, _window: Option<&mut Window>, active: i32) {
             let id = WindowId(self.window_id);
+            if active == 0 {
+                popup::dismiss(id);
+            }
             let mut state = state();
             if self.ui_view.borrow().is_none() {
                 if active != 0 {
@@ -2131,7 +2176,9 @@ wrap_window_delegate! {
 
         fn on_window_bounds_changed(&self, window: Option<&mut Window>, _new_bounds: Option<&Rect>) {
             if let Some(window) = window {
-                remember_bounds(WindowId(self.window_id), window);
+                let id = WindowId(self.window_id);
+                popup::dismiss(id);
+                remember_bounds(id, window);
             }
         }
 
@@ -2161,6 +2208,7 @@ wrap_window_delegate! {
             // законченный переход.
             let id = WindowId(self.window_id);
             hide_fullscreen_hint(id);
+            popup::dismiss(id);
             if let Some(state) = state().window_mut(id) {
                 state.in_transition = is_completed == 0;
             }
@@ -2282,7 +2330,9 @@ wrap_window_delegate! {
 }
 
 wrap_browser_view_delegate! {
-    struct UiViewDelegate {}
+    struct UiViewDelegate {
+        window: u64,
+    }
 
     impl ViewDelegate {
         // Высота полосы фиксирована, ширину задаёт раскладка (STRETCH). Ширина 1, а не 0:
@@ -2306,6 +2356,26 @@ wrap_browser_view_delegate! {
     }
 
     impl BrowserViewDelegate {
+        fn delegate_for_popup_browser_view(
+            &self,
+            _browser_view: Option<&mut BrowserView>,
+            _settings: Option<&BrowserSettings>,
+            _client: Option<&mut Client>,
+            _is_devtools: i32,
+        ) -> Option<BrowserViewDelegate> {
+            Some(popup::PopupViewDelegate::new(self.window))
+        }
+
+        fn on_popup_browser_view_created(
+            &self,
+            _browser_view: Option<&mut BrowserView>,
+            popup_browser_view: Option<&mut BrowserView>,
+            _is_devtools: i32,
+        ) -> i32 {
+            popup::created(self.window, popup_browser_view);
+            1
+        }
+
         fn browser_runtime_style(&self) -> RuntimeStyle {
             UI_RUNTIME_STYLE
         }
@@ -2482,6 +2552,34 @@ wrap_life_span_handler! {
     }
 
     impl LifeSpanHandler {
+        // Интерфейс открывает только своё окошко поверх страницы.
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: i32,
+            target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            _user_gesture: i32,
+            _popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut i32>,
+        ) -> i32 {
+            let url = target_url.map(CefString::to_string).unwrap_or_default();
+            let own = popup::client_for(self.window, &url);
+            match (client, own) {
+                (Some(client), Some(own)) => {
+                    *client = Some(own);
+                    0
+                }
+                _ => 1,
+            }
+        }
+
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             if let Some(browser) = browser.cloned() {
                 let mut state = state();
@@ -2706,6 +2804,10 @@ wrap_display_handler! {
                 return;
             };
             let fullscreen = fullscreen != 0;
+            let window = state().window_of(id).map(|window| window.id);
+            if let Some(window) = window {
+                popup::dismiss(window);
+            }
             let (window_id, ui, window, restore) = {
                 let mut state = state();
                 let Some(state) = state.window_of_mut(id) else {
