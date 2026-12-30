@@ -6,7 +6,6 @@
   let { list }: { list: Suggestions } = $props()
 </script>
 
-<!-- Запросов поисковику в списке пока нет, поэтому его имя не нужно. -->
 <SuggestionList
   items={list.items}
   query={list.query}

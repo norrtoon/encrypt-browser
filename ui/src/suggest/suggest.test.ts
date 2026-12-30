@@ -88,3 +88,18 @@ describe('подсказки адресной строки', () => {
     expect(address('https://a.example/%FF')).toBe('a.example/%FF')
   })
 })
+
+test('поздние поисковые подсказки не сбрасывают выбор и имеют разные ключи', () => {
+  const { list, sent, answer } = setup()
+  list.input('погода')
+  answer(1, ['a.example'])
+  list.move(1)
+  const request = sent.findLast((c) => c.type === 'Suggest')!.request
+  const searches = ['погода завтра', 'погода сегодня'].map((title) => ({ kind: 'search' as const, title, url: '', favicon: null }))
+  list.receive({ type: 'Suggestions', request, batch: 2, items: [item('a.example'), ...searches] })
+  expect(list.selected).toBe(0)
+  expect(new Set(list.items.map((i) => i.id)).size).toBe(3)
+  list.move(1)
+  expect(list.pick(false)).toBe(true)
+  expect(sent).toContainEqual({ type: 'OpenSuggestion', batch: 2, index: 1, newTab: false })
+})

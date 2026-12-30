@@ -67,6 +67,11 @@ await waitFor(async () => (await ui.active()).url === `${origin}/start`)
 // История читается, когда приходит фокус. На новой вкладке он уже был в адресной строке.
 await ui.evaluate(`document.activeElement.blur()`)
 
+const start = await connect(await waitFor(async () => (await pages()).find((t) => t.url === `${origin}/start`)))
+await start.evaluate(`(() => {
+  window.stayedVisible = document.visibilityState === 'visible'
+  document.addEventListener('visibilitychange', () => { window.stayedVisible = false })
+})()`)
 await ui.enter('пиро')
 let rows = await shown()
 check(rows?.length === 3 && !rows.some((row) => row.title.includes('Хлеб')), 'история: подходящие страницы', rows)
@@ -99,6 +104,8 @@ check(!address.focused && address.value === `${origin}/start`, 'второй Esc
 
 await ui.enter('капуст')
 await shown((rows) => rows.length === 1)
+check((await start.evaluate('window.stayedVisible')) === true, 'первый и повторный показ не скрывают и не перезагружают страницу')
+start.close()
 await ui.press('ArrowDown')
 await ui.press('Enter')
 check(!!(await waitFor(async () => (await ui.active()).url === `${origin}/pies`)), 'Enter открывает выбранное')
@@ -106,10 +113,11 @@ check(!!(await closed()), 'список после этого закрыт')
 
 await ui.enter('пиро')
 await shown()
-await ui.enter(`${origin}/start`)
-await sleep(300)
+// Адрес отличается от подсказки, чтобы заметить случайный выбор первой строки.
+await ui.enter(`${origin}/bre`)
+check(!!(await shown((rows) => rows.length === 1 && rows[0].title === NAMES['/bread'] && !rows[0].selected)), 'перед Enter предложен другой адрес')
 await ui.press('Enter')
-check(!!(await waitFor(async () => (await ui.active()).url === `${origin}/start`)), 'без выбора Enter открывает набранное')
+check(!!(await waitFor(async () => (await ui.active()).url === `${origin}/bre`)), 'без выбора Enter открывает набранное')
 check(!!(await closed()), 'и закрывает список')
 
 await ui.enter('нетакого')

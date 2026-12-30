@@ -45,7 +45,7 @@
         {#if item.kind === 'search'}
           <span class="icon"><Icon name="search" /></span>
           <span class="title">{@render marked(item.title)}</span>
-          <span class="kind">Искать в {engine}</span>
+          <span class="kind">{engine ? `Искать в ${engine}` : 'Искать'}</span>
         {:else}
           <Favicon url={item.url} icon={item.favicon} color={null} />
           <span class="title">{@render marked(displayTitle(item.title, item.url))}</span>

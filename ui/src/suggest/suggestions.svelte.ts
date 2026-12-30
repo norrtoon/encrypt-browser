@@ -58,7 +58,11 @@ export class Suggestions {
   input(text: string) {
     this.selected = -1
     this.#text = text.trim()
-    if (!this.#text) return this.close()
+    if (!this.#text) {
+      this.close()
+      this.#send({ type: 'Suggest', request: this.#request, text: '' })
+      return
+    }
     this.#send({ type: 'Suggest', request: ++this.#request, text: this.#text })
   }
 
@@ -99,8 +103,9 @@ export class Suggestions {
         return
       }
       this.#batch = event.batch
-      this.items = event.items.map((item) => ({ ...item, id: item.url }))
-      this.selected = -1
+      const selected = this.items[this.selected]?.id
+      this.items = event.items.map((item) => ({ ...item, id: item.kind === 'search' ? `search:${item.title}` : item.url }))
+      this.selected = this.items.findIndex((item) => item.id === selected)
       this.query = this.#text
       this.open = true
       const { left, bottom, width } = this.#anchor()
