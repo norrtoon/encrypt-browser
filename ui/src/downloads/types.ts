@@ -3,7 +3,7 @@
 export type DownloadState = 'running' | 'paused' | 'done' | 'failed' | 'cancelled' | 'dangerous'
 
 /** Почему не скачалось. */
-export type DownloadError = 'network' | 'server' | 'disk' | 'access' | 'missing'
+export type DownloadError = 'network' | 'server' | 'disk' | 'access' | 'missing' | 'save'
 
 export interface Download {
   id: string
@@ -20,6 +20,7 @@ export interface Download {
   error?: DownloadError
   /** Готовый файл удалили или перенесли. */
   gone?: boolean
+  retryable?: boolean
 }
 
 export interface DownloadActions {
@@ -38,4 +39,18 @@ export interface DownloadActions {
   onforget: (id: string) => void
   /** Убрать все завершённые. */
   onclear: () => void
+}
+
+type Action = 'pause' | 'resume' | 'cancel' | 'retry' | 'keep' | 'discard' | 'open' | 'reveal' | 'forget' | 'clear'
+export type DownloadCommand = { type: 'Download'; action: Action; id: string }
+export type DownloadsEvent = { type: 'Downloads'; items: Download[] }
+
+export function downloadActions(send: (command: DownloadCommand) => void): DownloadActions {
+  const act = (action: Action) => (id: string) => send({ type: 'Download', action, id })
+  return {
+    onpause: act('pause'), onresume: act('resume'), oncancel: act('cancel'),
+    onretry: act('retry'), onkeep: act('keep'), ondiscard: act('discard'),
+    onopen: act('open'), onreveal: act('reveal'), onforget: act('forget'),
+    onclear: () => act('clear')(''),
+  }
 }

@@ -1,5 +1,5 @@
 /**
- * Вход страницы истории (encrypt://history/), позже — и закладок с загрузками. Отдельная
+ * Вход библиотеки (encrypt://history/ и encrypt://bookmarks/). Отдельная
  * точка сборки: ui/library.html → dist/library.html. Открывается вкладкой, мост свой (bridge.ts).
  */
 import { mount } from 'svelte'

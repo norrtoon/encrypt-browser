@@ -5,6 +5,7 @@ import type { Download, DownloadError } from './types'
 const ERRORS: Record<DownloadError, string> = {
   network: 'Связь прервалась',
   server: 'Сайт не отдал файл',
+  save: 'Не удалось сохранить файл',
   disk: 'На диске нет места',
   access: 'Нет доступа к папке загрузок',
   missing: 'Файла больше нет на сайте',
@@ -31,7 +32,7 @@ export function statusText(d: Download): string {
     case 'cancelled':
       return 'Отменена'
     case 'dangerous':
-      return `Опасный файл с ${d.host}. Он может навредить этому Mac`
+      return `Файл с ${d.host} может быть опасен`
     case 'done':
       return d.gone ? 'Файл удалён или перенесён' : `${bytes(d.received)}, ${d.host}`
   }

@@ -6,7 +6,7 @@
   import type { Download, DownloadActions } from '../downloads/types'
   import VirtualList from './VirtualList.svelte'
 
-  let { list, query, actions }: { list: Download[]; query: string; actions: DownloadActions } = $props()
+  let { list, query, actions, onfolder }: { list: Download[]; query: string; actions: DownloadActions; onfolder?: () => void } = $props()
 
   const wanted = $derived(query.trim().toLowerCase())
   const items = $derived(wanted ? list.filter((d) => `${d.name} ${d.host}`.toLowerCase().includes(wanted)) : list)
@@ -21,6 +21,9 @@
 
 <div class="bar">
   <h2>Загрузки</h2>
+  {#if onfolder}
+    <button class="btn" type="button" onclick={onfolder}>Открыть папку «Загрузки»</button>
+  {/if}
   {#if clearable}
     <button type="button" class="btn" onclick={actions.onclear}>Очистить список</button>
   {/if}

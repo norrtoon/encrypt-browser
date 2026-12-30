@@ -12,18 +12,23 @@
   import type { BookmarkDraft } from './types'
 
   let {
+    added = true,
+    fromBar = false,
     draft,
     folders,
     onsave,
     onremove,
     onclose,
   }: {
+    added?: boolean
+    fromBar?: boolean
     draft: BookmarkDraft
     folders: FolderOption[]
     onsave: (draft: BookmarkDraft) => void
     onremove: () => void
     onclose: () => void
   } = $props()
+  const heading = $derived(draft.url === null ? 'Изменить папку' : added ? 'Закладка добавлена' : 'Изменить закладку')
 </script>
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && onclose()} />
@@ -31,17 +36,18 @@
 <div
   class="settings popover"
   role="dialog"
-  aria-label="Закладка добавлена"
+  aria-label={heading}
   style:width="{POPOVER_WIDTH}px"
-  style:height="{POPOVER_HEIGHT}px"
+  style:height={fromBar ? "100vh" : POPOVER_HEIGHT + "px"}
 >
-  <h2>Закладка добавлена</h2>
-  <BookmarkForm {draft} {folders} address={false} save="Готово" cancel="Удалить" {onsave} oncancel={onremove} />
+  <h2>{heading}</h2>
+  <BookmarkForm {draft} {folders} address={fromBar && draft.url !== null} save="Готово" cancel={fromBar ? 'Отмена' : 'Удалить'} {onsave} oncancel={fromBar ? onclose : onremove} />
 </div>
 
 <style>
   .popover {
     max-width: 100%;
+    overflow: auto;
     padding: var(--space-4);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);

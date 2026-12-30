@@ -69,6 +69,12 @@ export interface BookmarkDraft {
   url: string | null
 }
 
+export type BookmarkEdit =
+  | ({ kind: 'Save' } & BookmarkDraft)
+  | { kind: 'Remove'; id: string }
+  | { kind: 'Reorder'; id: string; delta: -1 | 1 }
+  | { kind: 'Undo' }
+
 export interface BookmarkActions {
   onopen: (url: string, options: OpenOptions) => void
   onsave: (draft: BookmarkDraft) => void
@@ -79,7 +85,7 @@ export interface BookmarkActions {
   onreorder: (id: string, delta: -1 | 1) => void
 }
 
-/** Раздел виден, только если для него есть данные: закладок и загрузок в ядре пока нет. */
+/** Раздел виден, только если для него есть данные: загрузок в ядре пока нет. */
 export interface LibraryData {
   history: HistoryData
   bookmarks?: Bookmark[]

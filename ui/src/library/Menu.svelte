@@ -15,6 +15,12 @@
    */
   import { tick } from 'svelte'
 
+  // На панели меню занимает собственное окно CEF, в библиотеке — HTML popover.
+  let { inline, name }: { inline?: MenuItem[]; name?: string } = $props()
+  $effect(() => {
+    if (inline) void tick().then(() => buttons()[0]?.focus())
+  })
+
   let items = $state.raw<MenuItem[]>([])
   let label = $state('')
   let node: HTMLElement
@@ -40,9 +46,9 @@
 
   function onkeydown(e: KeyboardEvent) {
     const all = buttons()
-    const i = all.indexOf(document.activeElement as HTMLElement)
+    const i = all.indexOf(node.ownerDocument.activeElement as HTMLElement)
     const next = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: all.length - 1 }[e.key]
-    if (e.key === 'Tab') node.hidePopover()
+    if (e.key === 'Tab' && !inline) node.hidePopover()
     if (next === undefined) return
     e.preventDefault()
     e.stopPropagation()
@@ -50,6 +56,7 @@
   }
 
   function run(item: MenuItem) {
+    if (inline) return item.run()
     node.hidePopover()
     // Фокус на строку вернётся раньше действия: диалог запомнит её как место возврата.
     opener?.focus()
@@ -57,8 +64,8 @@
   }
 </script>
 
-<div class="menu" popover="auto" role="menu" tabindex="-1" aria-label={label} bind:this={node} {onkeydown}>
-  {#each items as item (item.label)}
+<div class="menu" class:inline={!!inline} popover={inline ? undefined : "auto"} role="menu" tabindex="-1" aria-label={name ?? label} bind:this={node} {onkeydown}>
+  {#each inline ?? items as item (item.label)}
     {#if item.divider}<hr />{/if}
     <button type="button" role="menuitem" tabindex="-1" class:danger={item.danger} onclick={() => run(item)}>{item.label}</button>
   {/each}
@@ -77,6 +84,14 @@
     background: var(--surface-overlay);
     box-shadow: var(--shadow-lg);
     color: var(--text);
+  }
+
+  .menu.inline {
+    position: static;
+    display: grid;
+    width: 100%;
+    max-width: none;
+    min-height: 100vh;
   }
 
   .menu:popover-open {

@@ -17,6 +17,7 @@
     section,
     now = Date.now(),
     clock = Date.now,
+    onfolder,
     actions,
   }: {
     data: LibraryData
@@ -25,6 +26,7 @@
     now?: number
     /** Точное время: промежуток для очистки считается от него. */
     clock?: () => number
+    onfolder?: () => void
     actions: LibraryActions
   } = $props()
 
@@ -52,19 +54,19 @@
 <div class="library settings">
   <div class="layout">
     <nav aria-label="Разделы">
-      <input
-        type="search"
-        placeholder={current.find}
-        aria-label={current.find}
-        value={query}
-        oninput={(e) => search(e.currentTarget.value)}
-        onkeydown={(e) => {
-          if (e.key === 'Escape' && query) {
-            e.preventDefault()
-            search('')
-          }
-        }}
-      />
+        <input
+          type="search"
+          placeholder={current.find}
+          aria-label={current.find}
+          value={query}
+          oninput={(e) => search(e.currentTarget.value)}
+          onkeydown={(e) => {
+            if (e.key === 'Escape' && query) {
+              e.preventDefault()
+              search('')
+            }
+          }}
+        />
       {#if sections.length > 1}
         <ul>
           {#each sections as s (s.id)}
@@ -87,7 +89,7 @@
         {:else if section === 'bookmarks' && data.bookmarks && actions.bookmarks}
           <BookmarksView list={data.bookmarks} {query} actions={actions.bookmarks} />
         {:else if section === 'downloads' && data.downloads && actions.downloads}
-          <DownloadsView list={data.downloads} {query} actions={actions.downloads} />
+          <DownloadsView list={data.downloads} {query} {onfolder} actions={actions.downloads} />
         {/if}
       </div>
     </main>

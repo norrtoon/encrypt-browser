@@ -58,7 +58,7 @@
     {:else}
       {#if openable}
         <IconButton icon="search" label="Показать в Finder" {tabindex} onclick={() => actions.onreveal(item.id)} />
-      {:else}
+      {:else if item.retryable !== false}
         <IconButton icon="retry" label="Скачать заново" {tabindex} onclick={() => actions.onretry(item.id)} />
       {/if}
       <IconButton icon="close" label="Убрать из списка" {tabindex} onclick={() => actions.onforget(item.id)} />

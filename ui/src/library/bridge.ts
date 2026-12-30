@@ -2,12 +2,12 @@
  * Мост страницы истории к ядру. Типы повторяют crates/ipc/src/history.rs: при изменении
  * меняйте оба места.
  *
- * Мост есть только у страницы `encrypt://history` (docs/ipc.md): настройками и чужими
+ * Мост есть только у страниц `encrypt://history` и `encrypt://bookmarks` (docs/ipc.md): настройками и чужими
  * вкладками отсюда не управлять.
  */
 import { dayStart } from '../text'
 import type { ThemeSettings } from '../theme/theme'
-import type { HistoryActions, HistoryData, HistoryEntry, TimeRange } from './types'
+import type { Bookmark, BookmarkEdit, LibrarySection, HistoryActions, HistoryData, HistoryEntry, TimeRange } from './types'
 
 /** Место в списке, с которого ядро продолжит. */
 export interface Place {
@@ -16,6 +16,11 @@ export interface Place {
 }
 
 export type HistoryCommand =
+  | import('../downloads/types').DownloadCommand
+  | { type: 'ListBookmarks' }
+  | { type: 'Library'; section: LibrarySection }
+  | { type: 'OpenDownloadsFolder' }
+  | { type: 'EditBookmark'; edit: BookmarkEdit }
   | { type: 'Find'; request: number; text: string; after: Place | null }
   | { type: 'Count'; request: number; range: TimeRange }
   | { type: 'Remove'; id: number }
@@ -26,6 +31,10 @@ export type HistoryCommand =
 export type Removed = { kind: 'row'; url: string; at: number } | { kind: 'site'; site: string } | { kind: 'range' }
 
 export type HistoryEvent =
+  | import('../downloads/types').DownloadsEvent
+  | { type: 'Bookmarks'; items: Omit<Bookmark, 'favicon'>[] }
+  | { type: 'BookmarkFailed' }
+  | { type: 'FolderFailed' }
   | { type: 'Theme'; theme: Pick<ThemeSettings, 'mode' | 'palette' | 'customAccent' | 'siteTint'> }
   | {
       type: 'Found'
