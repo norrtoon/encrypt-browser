@@ -3,6 +3,7 @@
 //! Всё, что пишется на диск, проходит через [`Storage`]. Приватные окна ей ничего не
 //! передают (`encrypt_core::tabs::Window::private`).
 
+pub mod bookmarks;
 mod db;
 pub mod history;
 pub mod session;

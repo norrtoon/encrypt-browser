@@ -1,5 +1,6 @@
 //! Модель вкладок, окон, сессий и общие типы.
 
+pub mod bookmarks;
 pub mod closed;
 pub mod icon_color;
 pub mod locale;
