@@ -9,6 +9,8 @@ import { onEvent, send, type IpcEvent, type TabInfo } from './ipc'
 import { applyMove, findMove, reorderSubset } from './order'
 import type { ChromeActions, TabData } from './types'
 
+let saved = new Set<string>()
+
 export const browser = $state({
   tabs: [] as TabData[],
   activeId: null as string | null,
@@ -26,14 +28,15 @@ function toTabData(tab: TabInfo): TabData {
     siteColor: tab.siteColor,
     pinned: tab.pinned,
     groupId: null,
-    loading: tab.loading,
+    // Пустой адрес означает encrypt://newtab/. Не мигаем кнопкой остановки и значком.
+    loading: tab.loading && tab.url !== '',
     audible: tab.audible,
     muted: tab.muted,
     aiControlled: false,
     canGoBack: tab.canGoBack,
     canGoForward: tab.canGoForward,
     blocked: 0,
-    bookmarked: false,
+    bookmarked: saved.has(tab.url),
   }
 }
 
@@ -56,10 +59,14 @@ function reorder(ids: readonly string[]) {
 }
 
 export function receive(event: IpcEvent) {
-  if (event.type === 'TabsChanged') {
+  if (event.type === 'Bookmarks') {
+    saved = new Set(event.items.flatMap((b) => b.url ? [b.url] : []))
+    for (const tab of browser.tabs) tab.bookmarked = saved.has(tab.url)
+  } else if (event.type === 'TabsChanged') {
     const known = new Map(browser.tabs.map((tab) => [tab.id, tab]))
     let next = event.tabs.map((info) => {
       const data = toTabData(info)
+      data.pane = event.pair?.[0] === info.id ? 1 : event.pair?.[1] === info.id ? 2 : undefined
       const old = known.get(data.id)
       // Прежний объект сохраняем: перерисуются только изменившиеся поля.
       return old ? Object.assign(old, data) : data
@@ -83,6 +90,7 @@ onEvent(receive)
 
 /** Действия интерфейса → команды ядра. Чего здесь нет, того нет и в интерфейсе. */
 export const actions: ChromeActions = {
+  onbookmark: () => send({ type: 'Star' }),
   onselect: (id, options) =>
     send({ type: 'ActivateTab', id: Number(id), keepFocus: options?.keepFocus ?? false }),
   onclose: (id) => send({ type: 'CloseTab', id: Number(id) }),

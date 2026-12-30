@@ -32,6 +32,7 @@ export interface TabData {
   /** Сколько запросов заблокировано на странице. */
   blocked: number
   bookmarked: boolean
+  pane?: 1 | 2
   /** Сайт сейчас видит через камеру или слышит через микрофон. */
   capturing?: boolean
 }
@@ -44,10 +45,13 @@ export interface TabGroup {
 
 /** Чего в панели навигации может не быть: запрос разрешения, знак камеры, кнопка загрузок. */
 export interface NavSlots {
+  navigatePane?: (id: string, url: string) => void
+  comparePages?: Snippet
+  swapPanes?: Snippet
   /** На месте адреса, пока сайт ждёт ответа. */
   prompt?: Snippet
   /** Внутри адресной строки, перед её кнопками. */
-  marks?: Snippet
+  marks?: Snippet<[string]>
   /** Между адресом и кнопками справа: поиск по странице. Адрес остаётся виден. */
   find?: Snippet
   /** Справа от адресной строки. */

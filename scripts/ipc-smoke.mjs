@@ -277,8 +277,8 @@ await mute(false)
 check(!!(await waitFor(async () => !(await uiTabs())?.[0]?.name.includes('звук'))), 'SetTabMuted включает звук обратно')
 
 // Чего в браузере ещё нет, того нет и в полосе.
-const extraButtons = await ui.evaluate(`[...document.querySelectorAll('button')].map((b) => b.ariaLabel)
-  .filter((l) => !/^(Назад|Вперёд|Обновить|Остановить загрузку|Новая вкладка|Закрыть вкладку.*)$/.test(l))`)
+const extraButtons = await ui.evaluate(`[...document.querySelectorAll('button:not(.bookmarks button)')].map((b) => b.ariaLabel)
+  .filter((l) => !/^(Назад|Вперёд|Обновить|Остановить загрузку|История|Загрузки|Открыть рядом|Добавить в закладки|Изменить закладку|Новая вкладка|Закрыть вкладку.*)$/.test(l))`)
 check(extraButtons?.length === 0, 'в интерфейсе нет неработающих кнопок', extraButtons?.join())
 
 // 20 вкладок: полоса успевает за кадром (16 мс) при переключении и переносе.
@@ -341,6 +341,8 @@ check(!!(await waitFor(async () => (await uiTabs())?.length === 1)), 'лишня
 const command = (c) => ui.evaluate(`window.encryptIpc.send(${JSON.stringify(JSON.stringify(c))})`)
 for (const { host, bridge, ready, foreign } of [
   { host: 'settings', bridge: 'encryptSettings', ready: 'h1', foreign: { type: 'RemoveRange', range: { from: null, to: null } } },
+  { host: 'downloads', bridge: 'encryptHistory', ready: 'h2', foreign: { type: 'Change', patch: { mode: 'light' } } },
+  { host: 'bookmarks', bridge: 'encryptHistory', ready: 'h2', foreign: { type: 'Change', patch: { mode: 'light' } } },
   { host: 'history', bridge: 'encryptHistory', ready: 'h2', foreign: { type: 'Change', patch: { mode: 'light' } } },
 ]) {
   const origin = `encrypt://${host}`
@@ -436,15 +438,6 @@ for (const { host, bridge, ready, foreign } of [
     site.close()
   }
 }
-// Адреса будущих разделов отложены: пустая страница по ним не открывается.
-const beforeReserved = (await uiTabs())?.length
-for (const url of ['encrypt://bookmarks', 'encrypt://downloads']) await command({ type: 'Navigate', url })
-await sleep(500)
-check(
-  !(await findPage((t) => /^encrypt:\/\/(bookmarks|downloads)/.test(t.url))) && (await uiTabs())?.length === beforeReserved,
-  'закладки и загрузки пока не открываются',
-)
-
 // 5. Служебная вьюшка не уходит с интерфейса.
 await ui.evaluate(`location.href = 'https://example.com/'`)
 await sleep(1500)

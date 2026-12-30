@@ -3,6 +3,9 @@
  * Нарисованы под этот проект, в духе SF Symbols.
  */
 export const ICONS = {
+  duet: 'M2 3.5h12v9H2zM8 3.5v9',
+  swap: 'M2 5h12l-3-3M14 11H2l3 3',
+  compare: 'M2 3h4m4 0h4M2 8h4m4 0h4M2 13h4m4 0h4',
   back: 'M10 3.5 5.5 8l4.5 4.5',
   forward: 'M6 3.5 10.5 8 6 12.5',
   reload: 'M12.5 8a4.5 4.5 0 1 1-1.32-3.18M12.5 3v2.5H10',

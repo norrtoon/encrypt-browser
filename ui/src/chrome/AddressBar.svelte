@@ -13,6 +13,8 @@
 
   let {
     url,
+    onedit,
+    label = 'Адресная строка',
     compact = false,
     autofocus = false,
     suggestions,
@@ -20,6 +22,8 @@
     trailing,
   }: {
     url: string
+    onedit?: () => void
+    label?: string
     /** Узкий вариант для боковой панели: только домен. */
     compact?: boolean
     /** Сфокусироваться при появлении (новая вкладка). */
@@ -60,6 +64,7 @@
 
   function startEditing() {
     if (editing) return
+    onedit?.()
     if (!rejected) draft = url
     editing = true
     suggestions?.start(() => bar.getBoundingClientRect())
@@ -134,7 +139,7 @@
       onblur={stopEditing}
       {onkeydown}
       placeholder="Поиск или адрес сайта"
-      aria-label="Адресная строка"
+      aria-label={label}
       aria-invalid={rejected}
       aria-describedby={rejected ? 'address-error' : undefined}
       spellcheck="false"

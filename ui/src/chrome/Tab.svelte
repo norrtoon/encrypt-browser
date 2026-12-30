@@ -67,6 +67,15 @@
     <span class="title">{title}</span>
   {/if}
 
+  {#if tab.pane && variant !== 'pinned'}
+    <span class="pane" title={tab.pane === 1 ? 'Слева' : 'Справа'} aria-hidden="true">
+      <svg width="14" height="12" viewBox="0 0 14 12" fill="none">
+        <rect x=".5" y="1" width="13" height="10" rx="2" stroke="currentColor" />
+        <rect x={tab.pane === 1 ? 2 : 7.5} y="2.5" width="4.5" height="7" rx=".8" fill="currentColor" />
+      </svg>
+    </span>
+  {/if}
+
   {#if tab.aiControlled}
     <span class="ai-mark" aria-hidden="true"><Icon name="sparkle" size={12} /></span>
   {/if}
@@ -186,6 +195,8 @@
   .tab.ai.active::after {
     background: var(--surface-raised);
   }
+
+  .pane { display: flex; color: var(--accent-text); }
 
   .ai-mark {
     flex: none;

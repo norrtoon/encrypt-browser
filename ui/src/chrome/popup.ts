@@ -4,7 +4,7 @@
  * а ядро ставит поверх вкладок. Документ у него свой, но код и данные общие, поэтому
  * содержимое рисуется отсюда, без сообщений через ядро.
  *
- * Фокус окошко не берёт, углы и тень у него системные.
+ * Фокус получают форма закладки, меню и загрузки. Углы и тень системные.
  */
 import { mount, unmount, type Component } from 'svelte'
 import type { Command } from './ipc'
@@ -23,18 +23,35 @@ export class Popup {
   #content: { of: Component<any>; instance: Record<string, unknown> } | null = null
   /** Номер последнего показа: пока грузятся стили, окошко могли закрыть. */
   #turn = 0
+  #focus = false
+  onhide?: () => void
 
   constructor(send: (command: Command) => void) {
     this.#send = send
   }
 
   /** Открывает окошко, если его ещё нет. Стоит несколько миллисекунд, поэтому не при запуске. */
-  #open(): Promise<void> {
+  #open(focus: boolean): Promise<void> {
+    // CEF задаёт возможность фокуса при создании окошка. При смене режима заменяем его.
+    if (focus !== this.#focus) {
+      this.#focus = focus
+      this.#ready = null
+      if (this.#content) void unmount(this.#content.instance)
+    }
     if (this.#ready && this.#window && !this.#window.closed) return this.#ready
     this.#content = null
-    this.#window = window.open('about:blank', '_blank', 'popup')
+    this.#window = window.open('about:blank', focus ? 'encryptBookmark' : '_blank', 'popup')
     const doc = this.#window?.document
     if (!doc) return Promise.reject(new Error('popup: окно не открылось'))
+    if (focus) {
+      const editor = this.#window
+      editor?.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && editor === this.#window) this.hide()
+      })
+      editor?.addEventListener('blur', () => {
+        if (editor === this.#window && this.#focus && this.#content) this.hide()
+      })
+    }
     doc.documentElement.lang = 'ru'
     doc.body.style.cssText = 'margin:0;overflow:hidden;background:var(--surface-overlay)'
     const styles = [...document.querySelectorAll<HTMLElement>('link[rel=stylesheet],style')].map((from) => {
@@ -56,15 +73,15 @@ export class Popup {
   }
 
   /** Показывает `component` на месте `place` (координаты интерфейса). */
-  async show<P extends Record<string, any>>(component: Component<P>, props: P, place: Place) {
+  async show<P extends Record<string, any>>(component: Component<P>, props: P, place: Place, focus = false) {
     const turn = ++this.#turn
-    await this.#open()
+    await this.#open(focus)
     if (turn !== this.#turn || !this.#window) return
     const root = this.#window.document.documentElement
     // Тема — в стиле и классах корня.
     for (const { name, value } of document.documentElement.attributes)
       if (root.getAttribute(name) !== value) root.setAttribute(name, value)
-    if (this.#content?.of !== component) {
+    if (focus || this.#content?.of !== component) {
       if (this.#content) void unmount(this.#content.instance)
       this.#content = {
         of: component,
@@ -78,10 +95,16 @@ export class Popup {
       width: Math.round(place.width),
       height: Math.round(place.height),
     })
+    if (focus) this.#send({ type: 'FocusPopup' })
   }
 
   hide() {
+    this.onhide?.()
     this.#turn++
+    if (this.#focus && this.#content) {
+      void unmount(this.#content.instance)
+      this.#content = null
+    }
     this.#send({ type: 'HidePopup' })
   }
 }

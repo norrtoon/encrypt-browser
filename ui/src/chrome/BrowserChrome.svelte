@@ -28,6 +28,7 @@
     privateWindow = false,
     actions,
     nav: slots = {},
+    bookmarksBar,
     page,
   }: {
     tabs: TabData[]
@@ -44,6 +45,7 @@
     privateWindow?: boolean
     actions: ChromeActions
     nav?: NavSlots
+    bookmarksBar?: Snippet
     page?: Snippet
   } = $props()
 
@@ -104,6 +106,8 @@
         <NavBar
           bind:this={nav}
           tab={active}
+          pair={tabs.filter(t => t.pane).sort((a, b) => a.pane! - b.pane!)}
+          onselect={actions.onselect}
           {privateWindow}
           onback={actions.onback}
           onforward={actions.onforward}
@@ -115,6 +119,7 @@
           {suggestions}
           {...slots}
         />
+        {@render bookmarksBar?.()}
       </div>
     </header>
   {:else}

@@ -29,7 +29,17 @@ export interface TabInfo {
 }
 
 /** Навигационные команды относятся к активной вкладке. */
+
 export type Command =
+  | import('../downloads/types').DownloadCommand
+  | { type: 'Star' }
+  | { type: 'NavigatePane'; id: number; url: string }
+  | { type: 'PairTabs'; id?: number }
+  | { type: 'UnpairTabs' | 'SwapPanes' }
+  | { type: 'CompareTabs'; request: number }
+  | { type: 'FocusPopup' }
+  | { type: 'EditBarBookmark'; edit: import('../library/types').BookmarkEdit }
+  | { type: 'EditBookmark'; edit: import('../library/types').BookmarkEdit }
   | { type: 'Back' }
   | { type: 'Forward' }
   | { type: 'Reload' }
@@ -59,6 +69,11 @@ export type Command =
   | { type: 'HidePopup' }
 
 export type IpcEvent =
+  | { type: 'ComparisonText'; request: number; id: number; text: string }
+  | import('../downloads/types').DownloadsEvent
+  | { type: 'Bookmarks'; items: Omit<import('../library/types').Bookmark, 'favicon'>[] }
+  | { type: 'BookmarkEditor'; id: string; added: boolean }
+  | { type: 'BookmarkFailed' }
   | {
       /** Окно вошло в полноэкранный режим или вышло из него. `content` — режим
        *  запросила страница (видео, Fullscreen API). */
@@ -71,6 +86,7 @@ export type IpcEvent =
       type: 'TabsChanged'
       tabs: TabInfo[]
       active: number | null
+      pair?: [number, number]
     }
   | { type: 'TabUpdated'; tab: TabInfo }
   /** Вкладку перенесли из другого окна и отпустили в точке `x`: её место выбирает полоса. */
