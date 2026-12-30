@@ -2488,6 +2488,12 @@ wrap_browser_view_delegate! {
     }
 
     impl ViewDelegate {
+        // BoxLayout делит остаток после preferred_size. Без общей базы CEF берёт
+        // прошлую ширину вкладки, и скрытая половина при каждом показе сжимается.
+        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
+            Size { width: 1, height: 1 }
+        }
+
         // Виден, пока страница не нарисовалась: сайт рисует свой фон поверх.
         fn on_theme_changed(&self, view: Option<&mut View>) {
             settings::paint(view);

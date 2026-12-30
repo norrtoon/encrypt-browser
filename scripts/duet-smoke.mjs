@@ -76,6 +76,19 @@ check((await ui.tabs()).tabs.find(t => t.id===a.id)?.url === root+'/edited' && (
 await ui.send({type:'ActivateTab',id:b.id})
 await button('Разъединить вкладки')
 check(!!await waitFor(async () => (await size(left))[2] === 'hidden' && (await size(right))[0]===width,2000),'возврат к одной странице')
+// Повторно используем те же BrowserView без смены активной вкладки.
+for (let attempt = 1; attempt <= 4; attempt++) {
+  await ui.send({ type: 'PairTabs', id: a.id })
+  const split = await waitFor(async () => {
+    const [one, two] = await Promise.all([size(left), size(right)])
+    return one[2] === 'visible' && two[2] === 'visible' &&
+      Math.abs(one[0] - two[0]) <= 1 && Math.abs(one[0] + two[0] + 2 - width) <= 1
+  }, 1500)
+  check(!!split, 'равные половины при повторном открытии ' + attempt, [(await size(right))[0], (await size(left))[0]])
+  await ui.send({ type: 'UnpairTabs' })
+  check(!!await waitFor(async () => (await size(right))[0] === width && (await size(left))[2] === 'hidden', 1500),
+    'полная ширина после закрытия ' + attempt)
+}
 await ui.send({ type:'PairTabs' })
 check(!!await waitFor(async () => (await ui.tabs()).pair?.length===2,2000),'новая вкладка справа')
 check(!!await waitFor(()=>ui.evaluate(`document.activeElement.getAttribute('aria-label') === 'Адрес справа'`),1500),'фокус в новом правом поле')
