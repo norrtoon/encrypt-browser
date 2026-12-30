@@ -7,6 +7,7 @@
     icon,
     label,
     onclick,
+    onpointerenter,
     disabled = false,
     pressed,
     tone = 'default',
@@ -17,6 +18,7 @@
     icon: IconName
     /** Подпись для экранного диктора и подсказка при наведении. */
     label: string
+    onpointerenter?: () => void
     onclick?: (e: MouseEvent) => void
     disabled?: boolean
     /** Для кнопок-переключателей (закладка, звук). */
@@ -38,6 +40,7 @@
   {disabled}
   {tabindex}
   {onclick}
+  {onpointerenter}
 >
   <Icon name={icon} filled={pressed && icon === 'star'} />
   {@render children?.()}

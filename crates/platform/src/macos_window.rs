@@ -46,6 +46,8 @@ pub unsafe fn round_corners(view: *mut c_void, radius: f64) {
     }) else {
         return;
     };
+    // Всплывающая панель должна принимать клики сразу при показе.
+    window.setAnimationBehavior(objc2_app_kit::NSWindowAnimationBehavior::None);
     window.setOpaque(false);
     window.setBackgroundColor(Some(&NSColor::clearColor()));
     window.setHasShadow(true);

@@ -90,11 +90,26 @@
   }
   let failed = $state(false)
 
+  function prepareBookmark() {
+    if (!suggestions.open) popup.prepareEditor()
+  }
+  const tree = $derived(buildTree(bookmarks))
+
+  function star(tabId?: string) {
+    // Для активной вкладки данные уже пришли вместе с панелью. При смене
+    // стороны «Дуэта» сначала ждём подтверждения выбора вкладки от ядра.
+    if (tabId && browser.activeId === tabId) {
+      const url = browser.tabs.find(tab => tab.id === tabId)?.url
+      const item = bookmarks.find(b => b.url === url)
+      if (item) return editor(item.id, false)
+    }
+    actions.onbookmark?.()
+  }
+
   function bookmarkMenu(item: Bookmark, rect: DOMRect, enter: () => void) {
     suggestions.close()
     expanded = false
     const { id, url } = item
-    const tree = buildTree(bookmarks)
     const siblings = tree.get(item.parent) ?? []
     const index = siblings.indexOf(item)
     const done = (run: () => void) => () => {
@@ -137,9 +152,12 @@
     const close = () => popup.hide()
     expanded = false
     void popup.show(BookmarkPopover, {
-      draft, added, fromBar: !!source, folders: folderOptions(buildTree(bookmarks), id),
+      draft, added, fromBar: !!source, folders: folderOptions(tree, id),
       onsave: (value: BookmarkDraft) => {
-        send({ type: source ? 'EditBarBookmark' : 'EditBookmark', edit: { kind: 'Save', ...value } })
+        // Звёздочка уже сохранила страницу. «Готово» без правок только закрывает форму.
+        if (value.title !== title || value.url !== url || value.parent !== parent) {
+          send({ type: source ? 'EditBarBookmark' : 'EditBookmark', edit: { kind: 'Save', ...value } })
+        }
         close()
       },
       onremove: () => {
@@ -228,7 +246,7 @@
 {/snippet}
 
 {#snippet bookmarksBar()}
-  <BookmarkBar menu={bookmarkMenu} items={bookmarks} tabs={browser.tabs} {open} />
+  <BookmarkBar {tree} prepare={prepareBookmark} menu={bookmarkMenu} items={bookmarks} tabs={browser.tabs} {open} />
 {/snippet}
 
 <BrowserChrome
@@ -240,8 +258,8 @@
   sidebarCollapsed={false}
   fullscreen={browser.fullscreen}
   {suggestions}
-  {actions}
-  nav={{ prompt: permission ? prompt : undefined, marks, tools, swapPanes, comparePages, navigatePane: (id, url) => send({ type: 'NavigatePane', id: Number(id), url }) }}
+  actions={{ ...actions, onbookmark: star }}
+  nav={{ prepareBookmark, prompt: permission ? prompt : undefined, marks, tools, swapPanes, comparePages, navigatePane: (id, url) => send({ type: 'NavigatePane', id: Number(id), url }) }}
   {bookmarksBar}
 />
 

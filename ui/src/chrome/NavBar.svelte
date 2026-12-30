@@ -22,6 +22,7 @@
     find,
     marks,
     tools,
+    prepareBookmark,
     navigatePane,
     comparePages,
     swapPanes,
@@ -35,7 +36,7 @@
     onreload: () => void
     onstop: () => void
     onnavigate: (input: string) => void
-    onbookmark?: () => void
+    onbookmark?: (tabId?: string) => void
     onblocker?: () => void
     suggestions?: Suggestions
   } = $props()
@@ -95,6 +96,7 @@
             {/if}
             {#if pane?.url && onbookmark && /^https?:\/\//i.test(pane.url)}
               <IconButton
+                onpointerenter={prepareBookmark}
                 icon="star"
                 size={24}
                 tone="accent"
@@ -104,7 +106,7 @@
                     ? 'Добавить в закладки. Закладка останется и после закрытия окна'
                     : 'Добавить в закладки'}
                 pressed={pane.bookmarked}
-                onclick={() => { select(pane, false); onbookmark?.() }}
+                onclick={() => { select(pane, false); onbookmark?.(pane.id) }}
               />
             {/if}
           </span>

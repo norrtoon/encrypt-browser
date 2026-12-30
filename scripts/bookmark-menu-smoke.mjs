@@ -29,19 +29,42 @@ await ui.evaluate(`(() => {
   window.trace=[]
   window.__encryptReceive=e=>{trace.push(e.type);receive(e)}
 })()`)
-await press(ui,star)
+const hover = await ui.evaluate(`(() => {
+  const rect = document.querySelector('${star}').getBoundingClientRect()
+  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+})()`)
+await ui.call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...hover })
 const popup = await connect(await target('about:blank'))
-const visible = (page, selector) => page.evaluate(`document.visibilityState === 'visible' && !!document.querySelector('${selector}')`)
-await sleep(650)
-check(await visible(popup,'form'), 'редактор после добавления')
-await press(popup,'button[type=submit]')
-await sleep(300)
-await press(ui,'.bookmarks .items button')
-await sleep(550)
+check(!rows().length && await popup.evaluate("!document.querySelector('form') && !document.hasFocus()"),
+  'наведение не добавляет закладку и не забирает фокус')
 await press(ui,star)
-await sleep(850)
+const visible = (page, selector) => page.evaluate(`document.visibilityState === 'visible' && !!document.querySelector('${selector}')`)
+check(!!await waitFor(() => visible(popup,'form'), 1500), 'редактор после добавления')
+await press(popup,'button[type=submit]')
+const hidden = () => popup.evaluate("!document.querySelector('form,[role=menuitem]')")
+await waitFor(hidden, 1500)
+await press(ui,'.bookmarks .items button')
+await waitFor(async () => (await ui.tabs()).tabs.every(t => !t.loading), 1500)
+await press(ui,star)
+await waitFor(() => visible(popup,'form'), 1500)
+// Убеждаемся, что событие blur не закрыло редактор сразу после показа.
+await sleep(200)
 check(await visible(popup,'form') && await ui.evaluate("!trace.includes('PopupHidden')"), 'повторное открытие без скрытия', await ui.evaluate('trace'))
+check(await ui.evaluate("trace.filter(t => t === 'BookmarkEditor').length === 1 && trace.filter(t => t === 'Bookmarks').length === 1"),
+  'без повторной записи и запроса редактора')
 check(await press(popup,'button[type=button]') && !!await waitFor(()=>!rows().length,1500), 'удаление кнопкой')
+for (let i = 0; i < 3; i++) {
+  await waitFor(() => ui.evaluate("!document.querySelector('.bookmarks .items button')"), 1500)
+  await press(ui, star)
+  const added = await waitFor(() => visible(popup, 'form'), 1500)
+  await press(popup, 'button[type=submit]')
+  await waitFor(hidden, 1500)
+  await press(ui, star)
+  const reopened = await waitFor(() => visible(popup, 'form'), 1500)
+  await press(popup, 'button[type=button]')
+  check(added && reopened && !!await waitFor(() => !rows().length, 1500), 'быстрое добавление и удаление ' + (i+1))
+}
+await waitFor(() => ui.evaluate("!document.querySelector('.bookmarks .items button')"), 1500)
 await press(ui,star)
 await waitFor(()=>visible(popup,'form'))
 await press(popup,'button[type=submit]')
@@ -50,8 +73,7 @@ await ui.send({ type:'NewTab', url:url+'other' })
 await waitFor(async () => (await ui.tabs()).tabs.some(t=>t.url===url+'other'))
 const rightClick = async () => {
   await press(ui,'.bookmarks .items button','right')
-  await sleep(400)
-  return visible(popup,'[role=menuitem]')
+  return !!await waitFor(() => visible(popup,'[role=menuitem]'), 1500)
 }
 check(await rightClick(), 'ПКМ по закладке другого сайта')
 await press(popup,'[role=menuitem]:nth-of-type(3)')

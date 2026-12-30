@@ -1431,7 +1431,6 @@ fn command_tab(command: &Command) -> Option<TabId> {
         | Command::CompareTabs { .. }
         | Command::SwapPanes
         | Command::EditBookmark { .. }
-        | Command::FocusPopup
         | Command::EditBarBookmark { .. }
         | Command::Download { .. }
         | Command::HidePopup => None,
@@ -1550,7 +1549,6 @@ fn handle_command(window: WindowId, command: Command) {
         Command::Star => bookmarks::star(window),
         Command::EditBarBookmark { edit } => bookmarks::edit_bar(window, edit),
         Command::EditBookmark { edit } => bookmarks::edit_active(window, edit),
-        Command::FocusPopup => popup::focus(window),
         Command::HidePopup => {
             popup::hide(window);
         }

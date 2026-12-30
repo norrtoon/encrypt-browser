@@ -45,6 +45,7 @@ export interface TabGroup {
 
 /** Чего в панели навигации может не быть: запрос разрешения, знак камеры, кнопка загрузок. */
 export interface NavSlots {
+  prepareBookmark?: () => void
   navigatePane?: (id: string, url: string) => void
   comparePages?: Snippet
   swapPanes?: Snippet
@@ -83,7 +84,7 @@ export interface ChromeActions {
   onreload: () => void
   onstop: () => void
   onnavigate: (input: string) => void
-  onbookmark?: () => void
+  onbookmark?: (tabId?: string) => void
   onblocker?: () => void
   onai?: () => void
   onmenu?: () => void

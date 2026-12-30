@@ -1,20 +1,21 @@
 <script lang="ts">
   import type { Bookmark } from '../library/types'
-  import { buildTree } from '../library/tree'
+  import type { Tree } from '../library/tree'
   import type { TabData } from './types'
   import { displayTitle } from './url'
   import Favicon from './Favicon.svelte'
   import Icon from './Icon.svelte'
   import IconButton from './IconButton.svelte'
 
-  let { items, tabs, open, menu }: {
+  let { items, tree, tabs, open, menu, prepare }: {
+    tree: Tree
+    prepare?: () => void
     menu: (item: Bookmark, anchor: DOMRect, enter: () => void) => void
     items: Bookmark[]
     tabs: TabData[]
     open: (url: string, newTab?: boolean) => void
   } = $props()
 
-  const tree = $derived(buildTree(items))
   const sites = $derived(new Map(tabs.map((tab) => [tab.url, tab])))
   let current = $state<string | null>(null)
   const folder = $derived(items.find((b) => b.id === current && b.url === null))
@@ -53,6 +54,7 @@
         <button
           title={item.url ? `${label}\n${item.url}` : label}
           aria-haspopup="menu"
+          onpointerenter={prepare}
           oncontextmenu={(event) => {
             event.preventDefault()
             menu(item, event.currentTarget.getBoundingClientRect(), () => enter(item.id))

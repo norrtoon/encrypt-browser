@@ -40,7 +40,6 @@ export type Command =
   | { type: 'PairTabs'; id?: number }
   | { type: 'UnpairTabs' | 'SwapPanes' }
   | { type: 'CompareTabs'; request: number }
-  | { type: 'FocusPopup' }
   | { type: 'EditBarBookmark'; edit: import('../library/types').BookmarkEdit }
   | { type: 'EditBookmark'; edit: import('../library/types').BookmarkEdit }
   | { type: 'Back' }

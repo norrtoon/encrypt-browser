@@ -30,6 +30,14 @@ export class Popup {
     this.#send = send
   }
 
+  /** Загружаем стили при наведении, до первого клика. Открытое меню не заменяем. */
+  prepareEditor() {
+    if (this.#focus && this.#window && !this.#window.closed) return
+    this.#turn++
+    // Без жеста окно может быть заблокировано. В этом случае show повторит попытку.
+    void this.#open(true).catch(() => {})
+  }
+
   /** Открывает окошко, если его ещё нет. Стоит несколько миллисекунд, поэтому не при запуске. */
   #open(focus: boolean): Promise<void> {
     // CEF задаёт возможность фокуса при создании окошка. При смене режима заменяем его.
@@ -95,7 +103,6 @@ export class Popup {
       width: Math.round(place.width),
       height: Math.round(place.height),
     })
-    if (focus) this.#send({ type: 'FocusPopup' })
   }
 
   hide() {

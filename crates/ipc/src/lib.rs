@@ -68,7 +68,6 @@ pub enum Command {
     EditBookmark {
         edit: encrypt_core::bookmarks::Edit,
     },
-    FocusPopup,
     Back,
     Forward,
     Reload,

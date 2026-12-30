@@ -2,7 +2,7 @@
 //!
 //! Служебная вьюшка кончается под полосой, поэтому интерфейс открывает второе окно
 //! (`window.open`), а ядро ставит его вьюшку поверх вкладок. Содержимое рисует сам
-//! интерфейс: у окон общий процесс и доступ друг к другу. Фокус нужен только форме закладки.
+//! интерфейс: у окон общий процесс и доступ друг к другу. Подсказки оставляют фокус в адресной строке.
 
 use super::*;
 
@@ -65,10 +65,11 @@ pub(super) fn show(id: WindowId, rect: Rect) {
             popup.overlay.clone(),
             popup.view.clone(),
             window.window.clone(),
+            window.popup_input,
             first,
         )
     };
-    let (overlay, view, Some(window), first) = shown else {
+    let (overlay, view, Some(window), input, first) = shown else {
         return;
     };
     let area = window.bounds();
@@ -83,6 +84,9 @@ pub(super) fn show(id: WindowId, rect: Rect) {
     if overlay.is_visible() == 0 {
         overlay.set_visible(1);
     }
+    if input {
+        view.request_focus();
+    }
 }
 
 /// Место окошка внутри окна `width`×`height`. `None` — места нет.
@@ -96,17 +100,6 @@ fn fit(rect: &Rect, width: i32, height: i32) -> Option<Rect> {
         height: rect.height.min(height - y),
     };
     (fitted.width > 0 && fitted.height > 0).then_some(fitted)
-}
-
-/// Фокус нужен только форме закладки.
-pub(super) fn focus(id: WindowId) {
-    let view = state()
-        .window(id)
-        .and_then(|w| w.popup.as_ref())
-        .map(|p| p.view.clone());
-    if let Some(view) = view {
-        view.request_focus();
-    }
 }
 
 /// Прячет окошко. `true` — оно было видно.
