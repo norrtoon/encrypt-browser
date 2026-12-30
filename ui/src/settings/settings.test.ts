@@ -80,7 +80,8 @@ describe('разделы и поиск', () => {
 
   test('название раздела находит всё в нём, пустой запрос — всё', () => {
     expect(items('внешний вид')).toEqual(['mode', 'palette', 'siteTint', 'transparency', 'reset'])
-    expect(items('  ')).toHaveLength(11)
+    expect(items('  ')).toHaveLength(12)
+    expect(items('сетевые')).toEqual(['networkSuggestions'])
   })
 })
 

@@ -6,7 +6,7 @@
 
 | Что | Где | Ключ в таблице `settings` ([storage.md](storage.md)) |
 |---|---|---|
-| Поисковик и свои поисковики | ядро, `encrypt_search::SearchSettings` | `search` |
+| Поисковик, свои поисковики и [сетевые подсказки](suggestions.md) | ядро, `encrypt_search::SearchSettings` | `search` |
 | Режим, палитра, свой цвет, окраска под сайт | ядро, `encrypt_core::theme::ThemeSettings` | `theme` |
 | Обои и показ частых сайтов | ядро, `encrypt_core::new_tab::NewTabSettings` | `newTab` |
 | Набор частых сайтов, своя картинка обоев | страница новой вкладки, `localStorage` и IndexedDB | — |

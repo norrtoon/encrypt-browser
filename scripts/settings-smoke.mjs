@@ -44,6 +44,13 @@ const press = (selector, text) =>
   settings.evaluate(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(selector)})]
     .find((el) => el.textContent.trim().startsWith(${JSON.stringify(text)})); (el?.querySelector('input') ?? el)?.click(); return !!el })()`)
 
+await press('nav button', 'Поиск')
+const toggle = 'input[aria-label="Подсказки поисковика"]'
+await waitFor(() => settings.evaluate(`!!document.querySelector('${toggle}')`))
+check(await settings.evaluate(`document.querySelector('${toggle}')?.checked === false`), 'подсказки поисковика выключены по умолчанию')
+await settings.evaluate(`document.querySelector('${toggle}')?.click()`)
+check(!!(await waitFor(() => stored().search?.networkSuggestions === true)), 'включение подсказок записано в профиль')
+
 // --- Тема -------------------------------------------------------------------------
 await ui.send({ type: 'NewWindow' })
 const second = await openUi(await waitFor(async () => (await uiTargets()).find((t) => t.id !== ui.id)))
@@ -126,6 +133,7 @@ check(view?.sites[0] === 'Свой сайт', 'набор сайтов оста�
 await send({ type: 'Reset' })
 check(!!(await everywhere((v) => v.mode === 'dark' && v.accent.trim() === '#8b5cf6')), 'сброс возвращает тему везде')
 const after = await waitFor(() => stored().theme.mode === 'dark' && stored())
+check(after?.search && !after.search.networkSuggestions, 'сброс выключает подсказки поисковика')
 check(after?.newTab.wallpaper === 'aurora' && after?.search.custom.length === 1, 'сброс: обои по умолчанию, свои поисковики остались')
 await send({ type: 'PreviewAccent', color: '#ff0000' })
 await waitFor(async () => (await accent(ui)) !== '#8b5cf6')

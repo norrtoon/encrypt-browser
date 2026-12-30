@@ -19,6 +19,7 @@ export interface SettingsValues
   extends Pick<ThemeSettings, 'mode' | 'palette' | 'customAccent' | 'siteTint' | 'transparency'> {
   /** id встроенного или своего поисковика. */
   engine: string
+  networkSuggestions: boolean
   customEngines: EngineOption[]
   tabLayout: TabLayout
   wallpaper: WallpaperId
@@ -57,6 +58,7 @@ export interface SettingsActions {
 
 export const DEFAULTS: Readonly<Omit<SettingsValues, 'customEngines'>> = {
   engine: 'google',
+  networkSuggestions: false,
   mode: DEFAULT_THEME.mode,
   palette: DEFAULT_THEME.palette,
   customAccent: DEFAULT_THEME.customAccent,

@@ -102,6 +102,8 @@ struct OwnEngine {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "Raw", rename_all = "camelCase")]
 pub struct SearchSettings {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub network_suggestions: bool,
     selected: EngineId,
     custom: Vec<OwnEngine>,
     /// Номер следующего своего поисковика.
@@ -111,6 +113,7 @@ pub struct SearchSettings {
 impl Default for SearchSettings {
     fn default() -> Self {
         Self {
+            network_suggestions: false,
             selected: EngineId::default(),
             custom: Vec::new(),
             next_id: 1,
@@ -205,6 +208,8 @@ impl SearchSettings {
 #[serde(rename_all = "camelCase")]
 struct Raw {
     #[serde(default)]
+    network_suggestions: bool,
+    #[serde(default)]
     selected: Option<RawSelected>,
     #[serde(default)]
     custom: Option<RawCustom>,
@@ -246,6 +251,7 @@ struct RawEngine {
 impl From<Raw> for SearchSettings {
     fn from(raw: Raw) -> Self {
         let mut settings = Self {
+            network_suggestions: raw.network_suggestions,
             next_id: raw.next_id.max(1),
             ..Self::default()
         };

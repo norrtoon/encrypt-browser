@@ -11,7 +11,7 @@ import type { EngineDraft, SettingsActions, SettingsValues } from './types'
 /** Настройки, которые хранит ядро. Чего браузер ещё не умеет, того здесь нет. */
 export type StoredValues = Pick<
   SettingsValues,
-  'engine' | 'customEngines' | 'mode' | 'palette' | 'customAccent' | 'siteTint' | 'wallpaper' | 'showSites'
+  'networkSuggestions' | 'engine' | 'customEngines' | 'mode' | 'palette' | 'customAccent' | 'siteTint' | 'wallpaper' | 'showSites'
 >
 
 export type SettingsCommand =

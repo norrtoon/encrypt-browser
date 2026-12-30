@@ -43,6 +43,7 @@ impl Preferences {
             palette: self.theme.palette,
             custom_accent: self.theme.custom_accent,
             site_tint: self.theme.site_tint,
+            network_suggestions: self.search.network_suggestions,
             wallpaper: new_tab.wallpaper,
             show_sites: new_tab.show_sites,
         }
@@ -75,6 +76,9 @@ impl Preferences {
             new_tab.wallpaper = wallpaper.unwrap_or(new_tab.wallpaper);
             new_tab.show_sites = patch.show_sites.unwrap_or(new_tab.show_sites);
         }
+        if let Some(enabled) = patch.network_suggestions {
+            self.search.network_suggestions = enabled;
+        }
         if let Some(id) = patch.engine.as_deref().and_then(EngineId::parse) {
             self.search.select(id);
         }
@@ -84,6 +88,7 @@ impl Preferences {
     fn reset(&mut self) {
         self.theme = ThemeSettings::default();
         self.new_tab = Some(NewTabSettings::default());
+        self.search.network_suggestions = false;
         self.search.select(EngineId::default());
     }
 }

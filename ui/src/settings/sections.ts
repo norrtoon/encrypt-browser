@@ -8,6 +8,7 @@ import type { Features } from './types'
 export type SectionId = 'search' | 'appearance' | 'tabs' | 'newtab' | 'sites'
 export type ItemId =
   | 'engine'
+  | 'networkSuggestions'
   | 'customEngines'
   | 'mode'
   | 'palette'
@@ -39,6 +40,7 @@ const SECTIONS: readonly Section[] = [
     title: 'Поиск',
     items: [
       { id: 'engine', title: 'Поисковик по умолчанию', keywords: 'поисковая система google яндекс duckduckgo bing brave startpage адресная строка' },
+      { id: 'networkSuggestions', title: 'Подсказки поисковика', keywords: 'адресная строка сетевые запросы' },
       { id: 'customEngines', title: 'Свои поисковики', keywords: 'добавить поисковую систему шаблон адрес %s' },
     ],
   },

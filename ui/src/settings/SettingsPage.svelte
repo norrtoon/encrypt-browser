@@ -93,6 +93,10 @@
     <Row title={item.title} hint="Ищет запросы из адресной строки и с новой вкладки" stacked>
       <EngineList label={item.title} {engines} selected={values.engine} onselect={(engine) => actions.onchange({ engine })} />
     </Row>
+  {:else if item.id === 'networkSuggestions'}
+    <Row title={item.title} hint="При наборе в адресной строке текст отправляется выбранному поисковику. Доступно для Google, DuckDuckGo, Яндекса и Brave. В приватных окнах отключено.">
+      <Switch label={item.title} checked={values.networkSuggestions} onchange={(networkSuggestions) => actions.onchange({ networkSuggestions })} />
+    </Row>
   {:else if item.id === 'customEngines'}
     <Row title={item.title} hint="Любой сайт с поиском: нужен адрес его страницы результатов" stacked>
       {#if values.customEngines.length}

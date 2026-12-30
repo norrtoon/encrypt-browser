@@ -144,3 +144,11 @@ fn new_tab_query_is_encoded() {
         "engine=custom&name=%D0%A1%D0%B2%D0%BE%D0%B9&template=https%3A%2F%2Fs.example%2F%3Fq%3D%25s"
     );
 }
+
+#[test]
+fn network_suggestions_require_opt_in() {
+    let mut settings = read(r#"{"selected":"google"}"#);
+    assert!(!settings.network_suggestions);
+    settings.network_suggestions = true;
+    assert!(read(&serde_json::to_string(&settings).expect("settings")).network_suggestions);
+}

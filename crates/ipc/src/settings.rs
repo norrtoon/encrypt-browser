@@ -54,6 +54,7 @@ pub struct SettingsPatch {
     #[serde(deserialize_with = "present")]
     pub custom_accent: Option<Option<Accent>>,
     pub site_tint: Option<bool>,
+    pub network_suggestions: Option<bool>,
     pub wallpaper: Option<Wallpaper>,
     pub show_sites: Option<bool>,
 }
@@ -109,6 +110,7 @@ pub struct SettingsValues {
     pub palette: Palette,
     pub custom_accent: Option<Accent>,
     pub site_tint: bool,
+    pub network_suggestions: bool,
     pub wallpaper: Wallpaper,
     pub show_sites: bool,
 }
@@ -226,13 +228,14 @@ mod tests {
                 palette: Palette::Violet,
                 custom_accent: None,
                 site_tint: true,
+                network_suggestions: false,
                 wallpaper: Wallpaper::Aurora,
                 show_sites: true,
             },
         };
         assert_eq!(
             event.encode(),
-            r#"{"type":"Values","values":{"engine":"own1","customEngines":[{"id":"own1","name":"A","template":"https://a.b/?q=%s"}],"mode":"dark","palette":"violet","customAccent":null,"siteTint":true,"wallpaper":"aurora","showSites":true}}"#
+            r#"{"type":"Values","values":{"engine":"own1","customEngines":[{"id":"own1","name":"A","template":"https://a.b/?q=%s"}],"mode":"dark","palette":"violet","customAccent":null,"siteTint":true,"networkSuggestions":false,"wallpaper":"aurora","showSites":true}}"#
         );
         let section = SettingsEvent::OpenSection {
             section: SettingsSection::NewTab,
