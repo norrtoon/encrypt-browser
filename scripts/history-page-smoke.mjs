@@ -73,7 +73,7 @@ check((await ui.address()).value === 'encrypt://history' || (await ui.address())
 const first = await page.rows()
 check(first[0][1] === `${origin}/b` && first[1][1] === `${origin}/a`, 'сверху — последние страницы', first.slice(0, 2))
 check((await page.text('.day')) === 'Сегодня', 'записи сгруппированы по дням', await page.text('.day'))
-check(!(await page.evaluate(`!!document.querySelector('nav li')`)), 'закладок и загрузок на странице нет')
+check((await page.evaluate(`[...document.querySelectorAll('nav li')].map(el => el.textContent.trim()).join(',')`)) === 'История,Закладки,Загрузки', 'в библиотеке история, закладки и загрузки')
 check((await page.evaluate('window.hacked')) === undefined && !(await page.evaluate(`!!document.querySelector('.title img')`)), 'заголовок показан текстом')
 
 // Список приходит частями.

@@ -37,6 +37,9 @@ pub struct MenuActions {
     pub open_settings: Box<dyn Fn()>,
     /// Открыть историю (Cmd+Y).
     pub open_history: Box<dyn Fn()>,
+    pub open_downloads: Box<dyn Fn()>,
+    pub open_bookmarks: Box<dyn Fn()>,
+    pub star: Box<dyn Fn()>,
     /// Названия поисковиков для подменю «Поисковик». Читаются при каждом открытии меню.
     pub search_engines: Box<dyn Fn() -> Vec<String>>,
     /// Номер выбранного поисковика в `search_engines`.
@@ -131,6 +134,33 @@ pub fn install_main_menu(app_name: &str, actions: MenuActions) {
         "История",
         Some(sel!(openEncryptHistory:)),
         "y",
+    ));
+    let downloads = add(
+        mtm,
+        &app_menu,
+        "Загрузки",
+        Some(sel!(openEncryptDownloads:)),
+        "j",
+    );
+    downloads
+        .setKeyEquivalentModifierMask(NSEventModifierFlags::Command | NSEventModifierFlags::Shift);
+    targeted(&downloads);
+    let bookmarks = add(
+        mtm,
+        &app_menu,
+        "Закладки",
+        Some(sel!(openEncryptBookmarks:)),
+        "o",
+    );
+    bookmarks
+        .setKeyEquivalentModifierMask(NSEventModifierFlags::Command | NSEventModifierFlags::Shift);
+    targeted(&bookmarks);
+    targeted(&add(
+        mtm,
+        &app_menu,
+        "Добавить или изменить закладку…",
+        Some(sel!(starEncryptPage:)),
+        "d",
     ));
     // Список поисковиков меняется в настройках: подменю собирает `menuNeedsUpdate:`.
     let engines = submenu(mtm, &app_menu, "Поисковик");
@@ -317,6 +347,17 @@ define_class!(
             (self.ivars().open_settings)();
         }
 
+        #[unsafe(method(openEncryptDownloads:))]
+        fn open_downloads(&self, _sender: Option<&AnyObject>) {
+            (self.ivars().open_downloads)();
+        }
+
+        #[unsafe(method(openEncryptBookmarks:))]
+        fn open_bookmarks(&self, _sender: Option<&AnyObject>) { (self.ivars().open_bookmarks)(); }
+
+        #[unsafe(method(starEncryptPage:))]
+        fn star(&self, _sender: Option<&AnyObject>) { (self.ivars().star)(); }
+
         #[unsafe(method(openEncryptHistory:))]
         fn open_history(&self, _sender: Option<&AnyObject>) {
             (self.ivars().open_history)();
@@ -422,4 +463,23 @@ fn add(
     };
     menu.addItem(&item);
     item
+}
+
+/// Адрес каталога задаёт приложение. Страница библиотеки не передаёт путь.
+pub fn open_downloads_folder(on_error: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        let opened = std::env::home_dir()
+            .map(|home| home.join("Downloads"))
+            .filter(|folder| folder.is_dir())
+            .and_then(|folder| {
+                std::process::Command::new("/usr/bin/open")
+                    .arg(folder)
+                    .status()
+                    .ok()
+            })
+            .is_some_and(|status| status.success());
+        if !opened {
+            on_error();
+        }
+    });
 }

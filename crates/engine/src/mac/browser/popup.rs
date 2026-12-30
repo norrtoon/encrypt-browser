@@ -1,9 +1,8 @@
-//! Окошко интерфейса поверх страницы (docs/suggestions.md): список подсказок, позже —
-//! загрузки и закладка.
+//! Окошко интерфейса поверх страницы (docs/suggestions.md): список подсказок и форма закладки.
 //!
 //! Служебная вьюшка кончается под полосой, поэтому интерфейс открывает второе окно
 //! (`window.open`), а ядро ставит его вьюшку поверх вкладок. Содержимое рисует сам
-//! интерфейс: у окон общий процесс и доступ друг к другу. Фокус окошко не берёт.
+//! интерфейс: у окон общий процесс и доступ друг к другу. Фокус нужен только форме закладки.
 
 use super::*;
 
@@ -19,10 +18,17 @@ pub(super) struct Popup {
 
 /// Ставит вьюшку поверх вкладок окна, пока скрытой.
 fn attach(id: WindowId, view: &BrowserView) {
-    let window = state().window(id).and_then(|window| window.window.clone());
-    let overlay = window.and_then(|window| {
-        window.add_overlay_view(Some(&mut View::from(view)), DockingMode::CUSTOM, 0)
-    });
+    let Some((window, input)) = state()
+        .window(id)
+        .and_then(|w| Some((w.window.clone()?, w.popup_input)))
+    else {
+        return;
+    };
+    let overlay = window.add_overlay_view(
+        Some(&mut View::from(view)),
+        DockingMode::CUSTOM,
+        i32::from(input),
+    );
     let Some(overlay) = overlay else {
         return;
     };
@@ -90,6 +96,17 @@ fn fit(rect: &Rect, width: i32, height: i32) -> Option<Rect> {
         height: rect.height.min(height - y),
     };
     (fitted.width > 0 && fitted.height > 0).then_some(fitted)
+}
+
+/// Фокус нужен только форме закладки.
+pub(super) fn focus(id: WindowId) {
+    let view = state()
+        .window(id)
+        .and_then(|w| w.popup.as_ref())
+        .map(|p| p.view.clone());
+    if let Some(view) = view {
+        view.request_focus();
+    }
 }
 
 /// Прячет окошко. `true` — оно было видно.

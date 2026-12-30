@@ -102,7 +102,7 @@ pub(super) fn send(tab: TabId, page: OwnPage, receiver: &str, event: &str) {
 fn message_name(page: OwnPage) -> &'static str {
     match page {
         OwnPage::Settings => SETTINGS_MESSAGE,
-        OwnPage::History => HISTORY_MESSAGE,
+        OwnPage::History | OwnPage::Bookmarks | OwnPage::Downloads => HISTORY_MESSAGE,
     }
 }
 
@@ -115,6 +115,14 @@ wrap_client! {
     }
 
     impl Client {
+        fn focus_handler(&self) -> Option<FocusHandler> {
+            Some(SiteFocusHandler::new(self.tab))
+        }
+
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(downloads::Handler::new())
+        }
+
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(SiteDisplayHandler::new(self.tab))
         }
@@ -172,7 +180,7 @@ wrap_client! {
                 .unwrap_or_default();
             match self.page {
                 OwnPage::Settings => settings::message_received(tab, &json),
-                OwnPage::History => history::message_received(tab, &json),
+                OwnPage::History | OwnPage::Bookmarks | OwnPage::Downloads => history::message_received(tab, &json),
             }
             1
         }
@@ -208,7 +216,7 @@ wrap_load_handler! {
                 let tab = TabId(self.tab);
                 match self.page {
                     OwnPage::Settings => settings::push_values_to(tab),
-                    OwnPage::History => history::page_loaded(tab),
+                    OwnPage::History | OwnPage::Bookmarks | OwnPage::Downloads => history::page_loaded(tab),
                 }
             }
         }
@@ -270,6 +278,8 @@ mod tests {
         for (page, other) in [
             (OwnPage::Settings, OwnPage::History),
             (OwnPage::History, OwnPage::Settings),
+            (OwnPage::Bookmarks, OwnPage::History),
+            (OwnPage::Downloads, OwnPage::Bookmarks),
         ] {
             let own = format!("{}/?x", page.origin());
             assert!(is_allowed(page, &own, true, false));

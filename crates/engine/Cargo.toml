@@ -18,6 +18,9 @@ encrypt-storage.workspace = true
 # на других ОС engine собирается без CEF (заглушка), чтобы CI на Linux не качал CEF.
 [target.'cfg(target_os = "macos")'.dependencies]
 cef.workspace = true
+tempfile = "3.27"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking"] }
+serde_json.workspace = true
 objc2.workspace = true
 objc2-foundation = { workspace = true, features = ["NSObject"] }
 objc2-app-kit = { workspace = true, features = [

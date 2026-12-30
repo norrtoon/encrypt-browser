@@ -104,7 +104,7 @@ fn resolve_new_tab(ui_dir: &Path, url: &str) -> Option<PathBuf> {
 fn resolve_own(ui_dir: &Path, url: &str, page: OwnPage) -> Option<PathBuf> {
     let file = match page {
         OwnPage::Settings => "settings.html",
-        OwnPage::History => "library.html",
+        OwnPage::History | OwnPage::Bookmarks | OwnPage::Downloads => "library.html",
     };
     resolve_page(ui_dir, url, page.origin(), file)
 }
@@ -318,6 +318,8 @@ mod tests {
         for (page, file) in [
             (OwnPage::Settings, "settings.html"),
             (OwnPage::History, "library.html"),
+            (OwnPage::Bookmarks, "library.html"),
+            (OwnPage::Downloads, "library.html"),
         ] {
             let origin = page.origin();
             let resolve = |path: &str| resolve_own(dir, &format!("{origin}{path}"), page);

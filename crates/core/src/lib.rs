@@ -15,22 +15,30 @@ pub mod theme;
 pub const NEW_TAB_URL: &str = "encrypt://newtab/";
 
 /// Страница браузера со своим мостом (docs/ipc.md): открывается вкладкой, на сайты эта
-/// вкладка не переходит. Адреса `encrypt://bookmarks` и `encrypt://downloads` отложены для
-/// будущих разделов библиотеки и пока не открываются.
+/// вкладка не переходит. История, закладки и загрузки используют общий экран библиотеки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnPage {
     Settings,
     History,
+    Bookmarks,
+    Downloads,
 }
 
 impl OwnPage {
-    pub const ALL: [Self; 2] = [Self::Settings, Self::History];
+    pub const ALL: [Self; 4] = [
+        Self::Settings,
+        Self::History,
+        Self::Bookmarks,
+        Self::Downloads,
+    ];
 
     /// Хост адреса `encrypt://<host>/`.
     pub fn host(self) -> &'static str {
         match self {
             Self::Settings => "settings",
             Self::History => "history",
+            Self::Bookmarks => "bookmarks",
+            Self::Downloads => "downloads",
         }
     }
 
@@ -39,6 +47,8 @@ impl OwnPage {
         match self {
             Self::Settings => "encrypt://settings",
             Self::History => "encrypt://history",
+            Self::Bookmarks => "encrypt://bookmarks",
+            Self::Downloads => "encrypt://downloads",
         }
     }
 
@@ -47,6 +57,8 @@ impl OwnPage {
         match self {
             Self::Settings => "Настройки",
             Self::History => "История",
+            Self::Bookmarks => "Закладки",
+            Self::Downloads => "Загрузки",
         }
     }
 
@@ -120,6 +132,11 @@ mod tests {
 
     #[test]
     fn own_pages_are_known_by_address() {
+        assert_eq!(
+            OwnPage::of("encrypt://downloads/").map(OwnPage::title),
+            Some("Загрузки")
+        );
+        assert_eq!(OwnPage::of("encrypt://downloads.example/"), None);
         for page in OwnPage::ALL {
             assert_eq!(page.origin(), format!("encrypt://{}", page.host()));
             assert_eq!(OwnPage::of(page.origin()), Some(page));
@@ -128,7 +145,7 @@ mod tests {
         for url in [
             "encrypt://historyx/",
             "encrypt://history.evil/",
-            "encrypt://bookmarks/",
+            "encrypt://bookmarks.evil/",
             "encrypt://newtab/",
             "https://history/",
         ] {

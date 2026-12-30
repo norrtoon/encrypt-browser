@@ -130,6 +130,9 @@ fn change<T>(change: impl FnOnce(&mut Preferences) -> T) -> T {
     if theme {
         paint_windows();
     }
+    if search {
+        suggest::cancel_network();
+    }
     if search || theme || new_tab {
         refresh_new_tabs();
         push_values();
@@ -215,7 +218,12 @@ fn paint_windows() {
         windows
             .flat_map(|window| {
                 let tabs = window.tabs.iter().map(|tab| View::from(&tab.view));
-                window.window.iter().map(View::from).chain(tabs)
+                window
+                    .window
+                    .iter()
+                    .map(View::from)
+                    .chain(window.content.iter().map(View::from))
+                    .chain(tabs)
             })
             .collect()
     };

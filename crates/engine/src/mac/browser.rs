@@ -27,7 +27,11 @@ use super::scheme;
 use crate::Config;
 use crate::ui_url::{DEV_ORIGIN_SWITCH, is_ui_url, origin_of};
 
+mod bookmarks;
+mod downloads;
+mod duet;
 mod history;
+pub use bookmarks::star_active;
 mod pages;
 mod popup;
 mod session;
@@ -54,8 +58,8 @@ const UI_RUNTIME_STYLE: RuntimeStyle = RuntimeStyle::ALLOY;
 const TAB_STRIP_HEIGHT: i32 = 40;
 
 /// Высота полосы интерфейса: полоса вкладок, панель навигации (40, `.nav` в
-/// ui/src/chrome/NavBar.svelte) и линия под ней (1).
-const UI_BAR_HEIGHT: i32 = TAB_STRIP_HEIGHT + 40 + 1;
+/// ui/src/chrome/NavBar.svelte), закладки (32) и нижняя граница (1).
+const UI_BAR_HEIGHT: i32 = TAB_STRIP_HEIGHT + 40 + 32 + 1;
 
 /// Подсказка о выходе из полноэкранного режима: сколько видна и сколько ждать, пока она
 /// погаснет (длительность `FADE` в platform/src/macos_hint.rs с запасом).
@@ -99,6 +103,7 @@ struct TabView {
     theme: ThemeColor,
     /// Посещение, записанное в историю последним.
     last_visit: Option<history::LastVisit>,
+    bookmark_undo: encrypt_storage::bookmarks::Undo,
     /// Вкладка из прошлого запуска, её страница ещё не открылась. Это не новое посещение.
     restored: bool,
 }
@@ -120,6 +125,9 @@ struct WindowState {
     ui: Option<Browser>,
     /// Модель вкладок.
     strip: TabStrip,
+    /// Общий горизонтальный контейнер. Порядок в паре независим от полосы вкладок.
+    content: Option<Panel>,
+    pair: Option<[TabId; 2]>,
     /// Вьюшки вкладок. У восстановленной вкладки, на которую ещё не переходили, её нет.
     tabs: Vec<TabView>,
     /// Окно закрывается: вкладки закрываются вместе с ним, а не по одной.
@@ -139,6 +147,7 @@ struct WindowState {
     drag_regions: Vec<DraggableRegion>,
     /// Окошко интерфейса поверх страницы. Появляется, когда впервые понадобилось.
     popup: Option<popup::Popup>,
+    popup_input: bool,
     /// Номер показанной подсказки: устаревшие задачи новую подсказку не трогают.
     hint: u64,
 }
@@ -150,6 +159,8 @@ impl WindowState {
             window: None,
             ui: None,
             strip: TabStrip::new(id),
+            content: None,
+            pair: None,
             tabs: Vec::new(),
             closing: false,
             last_bounds: None,
@@ -158,6 +169,7 @@ impl WindowState {
             window_fullscreen_for_content: false,
             drag_regions: Vec::new(),
             popup: None,
+            popup_input: false,
             hint: 0,
         }
     }
@@ -167,6 +179,22 @@ impl WindowState {
             .iter()
             .find(|view| view.id == tab)
             .and_then(|view| view.browser.clone())
+    }
+
+    fn unpair_closed(&mut self, id: TabId, was_active: bool) {
+        if let Some([left, right]) = self.pair.filter(|pair| pair.contains(&id)) {
+            self.pair = None;
+            if was_active {
+                self.strip.activate(if left == id { right } else { left });
+            }
+        }
+    }
+
+    fn visible_pair(&self) -> Option<[TabId; 2]> {
+        let active = self.strip.active_tab()?;
+        self.pair.filter(|ids| {
+            ids.contains(&active) && ids.iter().all(|id| self.strip.tab(*id).is_some())
+        })
     }
 
     fn active_browser(&self) -> Option<Browser> {
@@ -198,6 +226,7 @@ struct State {
     /// База профиля. `None` — ещё не открыта: до `on_context_initialized` неизвестно, не
     /// работает ли с профилем другая копия.
     storage: Option<Storage>,
+    bookmarks: Vec<encrypt_core::bookmarks::Bookmark>,
     ui_url: String,
     app_name: String,
     dev_origin: Option<String>,
@@ -376,6 +405,7 @@ fn push_tabs(window: WindowId) {
         Event::TabsChanged {
             tabs: window.strip.tabs().iter().map(tab_for_ui).collect(),
             active: window.strip.active_tab(),
+            pair: window.visible_pair(),
         }
     };
     send_to_ui(window, &event);
@@ -630,7 +660,7 @@ fn load_tab(id: TabId, restored: bool) {
             return;
         };
         let is_loaded = own.tabs.iter().any(|view| view.id == id);
-        let (Some(window), Some(tab), false) = (&own.window, own.strip.tab(id), is_loaded) else {
+        let (Some(window), Some(tab), false) = (&own.content, own.strip.tab(id), is_loaded) else {
             return;
         };
         (window.clone(), tab.clone(), state.window_size)
@@ -641,7 +671,7 @@ fn load_tab(id: TabId, restored: bool) {
     } else if restored && let Some(page) = OwnPage::of(&tab.url) {
         tab.url = match page {
             OwnPage::Settings => settings::settings_url(settings::section_of(&tab.url)),
-            OwnPage::History => pages::themed_url(page),
+            OwnPage::History | OwnPage::Bookmarks | OwnPage::Downloads => pages::themed_url(page),
         };
     }
     // Только от страниц браузера ядро принимает команды: у их вкладок свой Client, и на сайты
@@ -680,6 +710,7 @@ fn load_tab(id: TabId, restored: bool) {
             navigating: false,
             theme: ThemeColor::Unknown,
             last_visit: None,
+            bookmark_undo: Default::default(),
             restored,
         });
     }
@@ -750,7 +781,7 @@ fn open_from_outside(url: &str) {
     }
 }
 
-/// Показывает активную вкладку окна и прячет остальные; если она ещё не загружена, загружает.
+/// Показывает активную вкладку и её пару, если есть. Остальные вкладки скрыты.
 /// `focus` — перевести на неё фокус (на
 /// новой вкладке — в адресную строку).
 fn show_active_tab(window_id: WindowId, focus: bool) {
@@ -760,7 +791,7 @@ fn show_active_tab(window_id: WindowId, focus: bool) {
     if let Some(id) = active {
         load_tab(id, true);
     }
-    let (window, active, views) = {
+    let (window, active, views, pair) = {
         let state = state();
         let Some(state) = state.window(window_id) else {
             return;
@@ -771,15 +802,16 @@ fn show_active_tab(window_id: WindowId, focus: bool) {
             .iter()
             .map(|tab| (tab.id, tab.view.clone()))
             .collect();
-        (state.window.clone(), active, views)
+        let pair = state.visible_pair().filter(|_| !state.content_fullscreen);
+        (state.window.clone(), active, views, pair)
     };
     let Some(active) = active else {
         return;
     };
     let mut shown = None;
     for (id, view) in views {
-        let visible = id == active.id;
-        if visible {
+        let visible = id == active.id || pair.is_some_and(|ids| ids.contains(&id));
+        if id == active.id {
             shown = Some(view.clone());
         }
         if (view.is_visible() != 0) != visible {
@@ -906,7 +938,7 @@ fn close_tab(id: TabId) {
 
 /// Убирает вкладку из модели и окна, показывает следующую активную.
 fn remove_tab(id: TabId) {
-    let (view, window_id, window, was_active, empty) = {
+    let (view, window_id, window, panel, was_active, empty) = {
         let mut state = state();
         let Some(window) = state.window_of_mut(id) else {
             return;
@@ -918,14 +950,16 @@ fn remove_tab(id: TabId) {
         let index = window.tabs.iter().position(|tab| tab.id == id);
         let view = index.map(|index| window.tabs.remove(index).view);
         let cef_window = window.window.clone();
+        let panel = window.content.clone();
+        window.unpair_closed(id, was_active);
         let empty = window.strip.is_empty();
         let private = window.strip.private;
         if let (Some(tab), Some(position), false) = (closed, position, private) {
             state.closed.push_tab(window_id, position, &tab);
         }
-        (view, window_id, cef_window, was_active, empty)
+        (view, window_id, cef_window, panel, was_active, empty)
     };
-    if let (Some(view), Some(window)) = (view, &window) {
+    if let (Some(view), Some(window)) = (view, &panel) {
         let mut child = View::from(&view);
         window.remove_child_view(Some(&mut child));
     }
@@ -946,12 +980,13 @@ fn remove_tab(id: TabId) {
 /// нужно поставить в другое окно (`put_tab`). У незагруженной вкладки вьюшки нет. `None` —
 /// вкладки уже нет или её окно закрывается.
 fn take_tab(id: TabId) -> Option<(Tab, Option<TabView>)> {
-    let (tab, view, window_id, window, was_active, empty) = {
+    let (tab, view, window_id, window, panel, was_active, empty) = {
         let mut state = state();
         let window = state.window_of_mut(id).filter(|window| !window.closing)?;
         let index = window.tabs.iter().position(|tab| tab.id == id);
         let was_active = window.strip.active_tab() == Some(id);
         let tab = window.strip.close(id)?;
+        window.unpair_closed(id, was_active);
         let view = index.map(|index| window.tabs.remove(index));
         let empty = window.strip.is_empty();
         (
@@ -959,6 +994,7 @@ fn take_tab(id: TabId) -> Option<(Tab, Option<TabView>)> {
             view,
             window.id,
             window.window.clone(),
+            window.content.clone(),
             was_active,
             empty,
         )
@@ -966,7 +1002,7 @@ fn take_tab(id: TabId) -> Option<(Tab, Option<TabView>)> {
     if let Some(view) = &view {
         let mut child = View::from(&view.view);
         child.set_visible(0);
-        if let Some(window) = &window {
+        if let Some(window) = &panel {
             window.remove_child_view(Some(&mut child));
         }
     }
@@ -998,7 +1034,7 @@ fn put_tab(window_id: WindowId, tab: Tab, view: Option<TabView>) {
         };
         state.tabs.extend(view);
         state.strip.insert(tab, Insert::End, true);
-        state.window.clone()
+        state.content.clone()
     };
     let Some(window) = window else {
         return;
@@ -1365,7 +1401,9 @@ fn send_to_ui(window: WindowId, event: &Event) {
 /// Вкладка, которой управляет команда; `None` у команд активной вкладке и окну.
 fn command_tab(command: &Command) -> Option<TabId> {
     match command {
-        Command::CloseTab { id }
+        Command::NavigatePane { id, .. }
+        | Command::PairTabs { id: Some(id) }
+        | Command::CloseTab { id }
         | Command::ActivateTab { id, .. }
         | Command::MoveTab { id, .. }
         | Command::DropTab { id, .. }
@@ -1383,6 +1421,15 @@ fn command_tab(command: &Command) -> Option<TabId> {
         | Command::Suggest { .. }
         | Command::OpenSuggestion { .. }
         | Command::ShowPopup { .. }
+        | Command::Star
+        | Command::PairTabs { id: None }
+        | Command::UnpairTabs
+        | Command::CompareTabs { .. }
+        | Command::SwapPanes
+        | Command::EditBookmark { .. }
+        | Command::FocusPopup
+        | Command::EditBarBookmark { .. }
+        | Command::Download { .. }
         | Command::HidePopup => None,
     }
 }
@@ -1423,6 +1470,15 @@ fn handle_command(window: WindowId, command: Command) {
                 browser.stop_load();
             }
         }
+        // Получатель определён полем, в котором нажали Enter. Событие фокуса
+        // может прийти позже, особенно после переключения окна.
+        Command::NavigatePane { id, url } => {
+            let paired = state().window(window).and_then(WindowState::visible_pair);
+            if paired.is_some_and(|ids| ids.contains(&id)) {
+                activate_tab(id, false);
+                handle_command(window, Command::Navigate { url });
+            }
+        }
         Command::Navigate { url } | Command::NewTab { url: Some(url) }
             if let Some(page) = OwnPage::of(url.trim()) =>
         {
@@ -1442,6 +1498,15 @@ fn handle_command(window: WindowId, command: Command) {
                 },
             };
             add_tab(window, tab, Insert::End, true);
+        }
+        Command::PairTabs { id } => duet::pair_tabs(window, id),
+        Command::CompareTabs { request } => duet::compare(window, request),
+        Command::UnpairTabs => duet::set_pair(window, None),
+        Command::SwapPanes => {
+            let pair = state().window(window).and_then(WindowState::visible_pair);
+            if let Some([a, b]) = pair {
+                duet::set_pair(window, Some([b, a]));
+            }
         }
         Command::NewWindow => new_window(),
         Command::ReopenClosed => reopen_closed(),
@@ -1473,6 +1538,11 @@ fn handle_command(window: WindowId, command: Command) {
                 height,
             },
         ),
+        Command::Download { action, id } => downloads::act(window, action, &id),
+        Command::Star => bookmarks::star(window),
+        Command::EditBarBookmark { edit } => bookmarks::edit_bar(window, edit),
+        Command::EditBookmark { edit } => bookmarks::edit_active(window, edit),
+        Command::FocusPopup => popup::focus(window),
         Command::HidePopup => {
             popup::hide(window);
         }
@@ -1794,11 +1864,13 @@ fn open_storage(profile_dir: Option<&PathBuf>) {
     let prefs = settings::load(storage.settings());
     let mut state = state();
     state.prefs = prefs;
+    state.bookmarks = storage.bookmarks();
     state.storage = Some(storage);
 }
 
 /// Дописывает базу перед выходом.
 pub fn close_storage() {
+    downloads::shutdown();
     let storage = state().storage.take();
     if let Some(storage) = storage {
         storage.sessions().closed();
@@ -2092,10 +2164,24 @@ wrap_window_delegate! {
                 if let Some(layout) = &layout {
                     layout.set_flex_for_view(ui.as_mut(), 0);
                 }
+                let Some(content) = panel_create(None) else { return };
+                content.set_to_box_layout(Some(&BoxLayoutSettings {
+                    horizontal: 1,
+                    cross_axis_alignment: AxisAlignment::STRETCH,
+                    between_child_spacing: 2,
+                    ..Default::default()
+                }));
+                let mut pane = View::from(&content);
+                settings::paint(Some(&mut pane));
+                window.add_child_view(Some(&mut pane));
+                if let Some(layout) = &layout {
+                    layout.set_flex_for_view(Some(&mut pane), 1);
+                }
                 let app_name = {
                     let mut state = state();
                     if let Some(state) = state.window_mut(id) {
                         state.window = Some(window.clone());
+                        state.content = Some(content);
                     }
                     state.app_name.clone()
                 };
@@ -2152,7 +2238,10 @@ wrap_window_delegate! {
 
         fn on_window_activation_changed(&self, _window: Option<&mut Window>, active: i32) {
             let id = WindowId(self.window_id);
-            if active == 0 {
+            // На macOS активация дочернего окна снимает фокус с основного.
+            // Форма и меню закрываются по blur самого окошка.
+            let interactive = state().window(id).is_some_and(|w| w.popup_input);
+            if active == 0 && !interactive {
                 popup::dismiss(id);
             }
             let mut state = state();
@@ -2559,7 +2648,7 @@ wrap_life_span_handler! {
             _frame: Option<&mut Frame>,
             _popup_id: i32,
             target_url: Option<&CefString>,
-            _target_frame_name: Option<&CefString>,
+            target_frame_name: Option<&CefString>,
             _target_disposition: WindowOpenDisposition,
             _user_gesture: i32,
             _popup_features: Option<&PopupFeatures>,
@@ -2571,6 +2660,9 @@ wrap_life_span_handler! {
         ) -> i32 {
             let url = target_url.map(CefString::to_string).unwrap_or_default();
             let own = popup::client_for(self.window, &url);
+            if own.is_some() && let Some(window) = state().window_mut(WindowId(self.window)) {
+                window.popup_input = target_frame_name.is_some_and(|name| name.to_string() == "encryptBookmark");
+            }
             match (client, own) {
                 (Some(client), Some(own)) => {
                     *client = Some(own);
@@ -2615,6 +2707,8 @@ wrap_load_handler! {
             let id = WindowId(self.window);
             settings::ui_loaded(id, &CefString::from(&frame.url()).to_string());
             push_tabs(id);
+            bookmarks::send_window(id);
+            downloads::send_window(id);
             push_fullscreen_state(id);
             let new_tab = state()
                 .window(id)
@@ -2692,6 +2786,10 @@ wrap_client! {
     }
 
     impl Client {
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(downloads::Handler::new())
+        }
+
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(SiteDisplayHandler::new(self.tab))
         }
@@ -2827,6 +2925,7 @@ wrap_display_handler! {
             if let Some(view) = browser_view_get_for_browser(ui.clone().as_mut()) {
                 view.set_visible(i32::from(!fullscreen));
             }
+            show_active_tab(window_id, false);
             apply_drag_regions(window_id);
             hide_fullscreen_hint(window_id);
             // Вкладка Alloy сама окно во весь экран не разворачивает (Chrome style
@@ -2856,6 +2955,15 @@ wrap_focus_handler! {
     }
 
     impl FocusHandler {
+        fn on_got_focus(&self, _browser: Option<&mut Browser>) {
+            let Some(id) = tab_id(self.tab) else { return };
+            let switch = state().window_of(id).is_some_and(|w| {
+                !w.content_fullscreen && w.strip.active_tab() != Some(id)
+                    && w.visible_pair().is_some_and(|pair| pair.contains(&id))
+            });
+            if switch { activate_tab(id, false); }
+        }
+
         // Загрузка страницы новой вкладки просит фокус (FOCUS_SOURCE_NAVIGATION) и
         // увела бы его из адресной строки. Как в Chrome, на новой вкладке фокус остаётся в
         // адресной строке; клик по странице (FOCUS_SOURCE_SYSTEM) работает как обычно.
@@ -2866,8 +2974,10 @@ wrap_focus_handler! {
             let new_tab = tab_id(self.tab).is_some_and(|id| {
                 state()
                     .window_of(id)
-                    .and_then(|window| window.strip.tab(id))
-                    .is_some_and(|tab| is_new_tab_url(&tab.url))
+                    .is_some_and(|window| {
+                        window.strip.active_tab() != Some(id)
+                        || window.strip.tab(id).is_some_and(|tab| is_new_tab_url(&tab.url))
+                    })
             });
             i32::from(new_tab)
         }

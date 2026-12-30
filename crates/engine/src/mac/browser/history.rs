@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, SystemTime};
 
 use encrypt_core::theme::ThemeSettings;
-use encrypt_ipc::history::{HistoryCommand, HistoryEntry, HistoryEvent, Place, Removed, TimeRange};
+use encrypt_ipc::history::{
+    HistoryCommand, HistoryEntry, HistoryEvent, LibrarySection, Place, Removed, TimeRange,
+};
 use encrypt_storage::NotErased;
 use encrypt_storage::history::{Cursor, Filter, Found, History, Period, Visit, is_recorded};
 
@@ -247,6 +249,38 @@ pub(super) fn message_received(tab: TabId, json: &str) {
                 removed(tab, result.map(|()| Some(Removed::Range)));
             });
         }
+        HistoryCommand::ListBookmarks => bookmarks::send_page(tab),
+        HistoryCommand::EditBookmark { edit } => bookmarks::edit(tab, edit, None),
+        HistoryCommand::Library { section } => {
+            let page = match section {
+                LibrarySection::History => OwnPage::History,
+                LibrarySection::Bookmarks => OwnPage::Bookmarks,
+                LibrarySection::Downloads => OwnPage::Downloads,
+            };
+            pages::replace(tab, &pages::themed_url(page));
+        }
+        HistoryCommand::Download { action, id } => {
+            let owner = state()
+                .window_of(tab)
+                .filter(|w| {
+                    w.strip.active().is_some_and(|t| {
+                        t.id == tab && OwnPage::of(&t.url) == Some(OwnPage::Downloads)
+                    })
+                })
+                .map(|w| w.id);
+            if let Some(window) = owner {
+                downloads::act(window, action, &id);
+            }
+        }
+        HistoryCommand::OpenDownloadsFolder => {
+            let active = state()
+                .window_of(tab)
+                .and_then(|w| w.strip.active())
+                .is_some_and(|t| t.id == tab && OwnPage::of(&t.url) == Some(OwnPage::Downloads));
+            if active {
+                macos::open_downloads_folder(move || reply(tab, &HistoryEvent::FolderFailed));
+            }
+        }
         HistoryCommand::Open { url, new_tab } => open(tab, &url, new_tab),
     }
 }
@@ -317,7 +351,7 @@ wrap_task! {
                 Some(tab) => vec![TabId(tab)],
                 None => {
                     suggest::history_changed();
-                    pages::tabs(OwnPage::History)
+                    library_tabs()
                 }
             };
             for tab in tabs {
@@ -327,19 +361,35 @@ wrap_task! {
     }
 }
 
-fn send(tab: TabId, event: &str) {
-    pages::send(tab, OwnPage::History, "__encryptHistory", event);
+pub(super) fn library_tabs() -> Vec<TabId> {
+    let mut tabs = pages::tabs(OwnPage::History);
+    tabs.extend(pages::tabs(OwnPage::Bookmarks));
+    tabs.extend(pages::tabs(OwnPage::Downloads));
+    tabs
+}
+
+pub(super) fn send(tab: TabId, event: &str) {
+    let page = state()
+        .window_of(tab)
+        .and_then(|w| w.strip.tab(tab))
+        .and_then(|t| OwnPage::of(&t.url));
+    if let Some(page @ (OwnPage::History | OwnPage::Bookmarks | OwnPage::Downloads)) = page {
+        pages::send(tab, page, "__encryptHistory", event);
+    }
 }
 
 /// Страница истории загрузилась. Тема в её адресе могла устареть.
 pub(super) fn page_loaded(tab: TabId) {
+    if pages::tabs(OwnPage::Downloads).contains(&tab) {
+        downloads::send_page(tab);
+    }
     let theme = settings::shown_theme();
     send(tab, &HistoryEvent::Theme { theme }.encode());
 }
 
 pub(super) fn push_theme(theme: ThemeSettings) {
     let event = HistoryEvent::Theme { theme }.encode();
-    for tab in pages::tabs(OwnPage::History) {
+    for tab in library_tabs() {
         send(tab, &event);
     }
 }

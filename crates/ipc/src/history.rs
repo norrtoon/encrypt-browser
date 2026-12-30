@@ -13,10 +13,30 @@ pub const HISTORY_MESSAGE: &str = "encrypt.history";
 /// Имя JS-объекта страницы истории: `window.encryptHistory`.
 pub const HISTORY_BRIDGE: &str = "encryptHistory";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LibrarySection {
+    History,
+    Bookmarks,
+    Downloads,
+}
+
 /// Команда страницы истории. `request` возвращается в ответе.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum HistoryCommand {
+    Library {
+        section: LibrarySection,
+    },
+    OpenDownloadsFolder,
+    ListBookmarks,
+    Download {
+        action: crate::downloads::Action,
+        id: String,
+    },
+    EditBookmark {
+        edit: encrypt_core::bookmarks::Edit,
+    },
     /// Прислать часть списка. Ответ — [`HistoryEvent::Found`].
     Find {
         request: u32,
@@ -75,6 +95,14 @@ pub struct Place {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase")]
 pub enum HistoryEvent {
+    Downloads {
+        items: Vec<crate::downloads::Download>,
+    },
+    Bookmarks {
+        items: Vec<encrypt_core::bookmarks::Bookmark>,
+    },
+    BookmarkFailed,
+    FolderFailed,
     /// При загрузке страницы и при каждой смене темы.
     Theme {
         theme: ThemeSettings,

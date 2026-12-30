@@ -9,6 +9,7 @@
 //!
 //! У страниц настроек и истории свои протоколы: [`settings`], [`history`].
 
+pub mod downloads;
 pub mod history;
 pub mod settings;
 
@@ -37,6 +38,31 @@ pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum Command {
+    Star,
+    /// Открыть рядом выбранную вкладку или новую, если id отсутствует.
+    PairTabs {
+        id: Option<TabId>,
+    },
+    NavigatePane {
+        id: TabId,
+        url: String,
+    },
+    UnpairTabs,
+    SwapPanes,
+    CompareTabs {
+        request: u32,
+    },
+    Download {
+        action: crate::downloads::Action,
+        id: String,
+    },
+    EditBarBookmark {
+        edit: encrypt_core::bookmarks::Edit,
+    },
+    EditBookmark {
+        edit: encrypt_core::bookmarks::Edit,
+    },
+    FocusPopup,
     Back,
     Forward,
     Reload,
@@ -117,27 +143,57 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase")]
 pub enum Event {
+    ComparisonText {
+        request: u32,
+        id: TabId,
+        text: String,
+    },
+    Downloads {
+        items: Vec<crate::downloads::Download>,
+    },
+    Bookmarks {
+        items: Vec<encrypt_core::bookmarks::Bookmark>,
+    },
+    BookmarkEditor {
+        id: String,
+        added: bool,
+    },
+    BookmarkFailed,
     /// Окно вошло в полноэкранный режим или вышло из него (после завершения перехода).
     /// `content` — полноэкранный режим запросила страница (видео, Fullscreen API).
-    FullscreenChanged { fullscreen: bool, content: bool },
+    FullscreenChanged {
+        fullscreen: bool,
+        content: bool,
+    },
     /// Полный список вкладок окна по порядку и активная вкладка. Приходит при открытии,
     /// закрытии, перемещении, переключении и при загрузке интерфейса.
     TabsChanged {
         tabs: Vec<Tab>,
         active: Option<TabId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pair: Option<[TabId; 2]>,
     },
     /// Вкладку перенесли из другого окна и отпустили в точке `x` служебной вьюшки: место
     /// среди вкладок знает интерфейс, он отвечает `MoveTab`. Приходит после `TabsChanged`.
-    TabDropped { id: TabId, x: i32 },
+    TabDropped {
+        id: TabId,
+        x: i32,
+    },
     /// Изменилось состояние одной вкладки (адрес, заголовок, загрузка …).
-    TabUpdated { tab: Tab },
+    TabUpdated {
+        tab: Tab,
+    },
     /// Поставить фокус в адресную строку (новая вкладка, Cmd+L). `select` — выделить
     /// текст, даже если фокус уже там (Cmd+L).
-    FocusAddressBar { select: bool },
+    FocusAddressBar {
+        select: bool,
+    },
     /// Введённый адрес не поддерживается: перехода не было, ввод нужно оставить в поле.
     AddressUnsupported,
     /// Тему сменили в настройках. С какой темой интерфейс открывается, сказано в его адресе.
-    ThemeChanged { theme: ThemeSettings },
+    ThemeChanged {
+        theme: ThemeSettings,
+    },
     /// Подсказки к тексту запроса `request`, лучшие сначала. Список с тем же `request`
     /// приходит ещё раз, если за это время удалили историю; `batch` у каждого свой.
     Suggestions {
@@ -163,6 +219,7 @@ pub struct SuggestionItem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SuggestionKind {
+    Search,
     History,
     Bookmark,
     Tab,
@@ -374,6 +431,7 @@ mod tests {
         let event = Event::TabsChanged {
             tabs: vec![tab.clone()],
             active: Some(TabId(2)),
+            pair: None,
         };
         assert_eq!(
             event.encode(),

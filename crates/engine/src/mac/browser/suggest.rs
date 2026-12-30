@@ -1,4 +1,4 @@
-//! Подсказки адресной строки (docs/suggestions.md): история и открытые вкладки. Отбор — в
+//! Подсказки адресной строки (docs/suggestions.md): история, закладки и открытые вкладки. Отбор — в
 //! `encrypt_search::suggest`, здесь данные для него и действия.
 //!
 //! Страницы истории лежат в памяти, только пока в адресной строке стоит фокус. Отбор идёт в
@@ -11,6 +11,8 @@ use encrypt_search::{Candidate, Folded, Source, suggest_folded};
 use encrypt_storage::history::Page;
 
 use super::*;
+use encrypt_search::{BuiltinEngine, SearchEngine};
+mod network;
 
 /// Сколько страниц истории просматриваем: последние по времени. Замеры — в
 /// docs/suggestions.md.
@@ -25,6 +27,8 @@ pub(super) struct Session {
     /// Отличает ответы этому сеансу от запоздавших прежнему.
     id: u64,
     jobs: Sender<Job>,
+    network: Option<Sender<Option<network::Request>>>,
+    current: Option<u32>,
     /// Показанный список: интерфейс выбирает строку по номеру, адрес берём отсюда.
     shown: Vec<Target>,
     batch: u64,
@@ -54,7 +58,9 @@ struct Query {
 enum Job {
     /// История прочитана: впервые или заново, после удаления.
     Pages(Vec<Page>),
+    Bookmarks(Vec<encrypt_core::bookmarks::Bookmark>),
     Query(Query),
+    Network(u32, BuiltinEngine, Vec<String>),
 }
 
 /// Готовый список.
@@ -84,6 +90,8 @@ pub(super) fn start(window: WindowId) {
             window,
             id,
             jobs,
+            network: None,
+            current: None,
             shown: Vec::new(),
             batch: 0,
         });
@@ -93,6 +101,7 @@ pub(super) fn start(window: WindowId) {
     if let Err(err) = thread.spawn(move || run(id, &queue)) {
         eprintln!("[encrypt] suggestions: cannot start: {err}");
     }
+    bookmarks_changed();
     load_pages();
 }
 
@@ -109,6 +118,13 @@ pub(super) fn history_changed() {
     load_pages();
 }
 
+pub(super) fn bookmarks_changed() {
+    let state = state();
+    if let Some(session) = &state.suggestions {
+        let _ = session.jobs.send(Job::Bookmarks(state.bookmarks.clone()));
+    }
+}
+
 fn load_pages() {
     let (jobs, history) = {
         let state = state();
@@ -123,16 +139,36 @@ fn load_pages() {
     });
 }
 
+pub(super) fn cancel_network() {
+    if let Some(session) = state().suggestions.as_mut() {
+        session.network = None;
+        session.current = None;
+    }
+}
+
 /// Пользователь набрал `text` в адресной строке окна.
 pub(super) fn query(window: WindowId, request: u32, text: String) {
-    let state = state();
+    let mut state = state();
+    let private = state.window(window).is_none_or(|w| w.strip.private);
+    let remote = network::request(&state.prefs.search, private, request, &text);
     let Some(session) = state
         .suggestions
-        .as_ref()
+        .as_mut()
         .filter(|session| session.window == window)
     else {
         return;
     };
+    session.current = Some(request);
+    if remote.is_some() && session.network.is_none() {
+        session.network = Some(network::start(session.jobs.clone()));
+    }
+    if let Some(network) = &session.network {
+        let _ = network.send(remote);
+    }
+    if text.is_empty() {
+        return;
+    }
+    let jobs = session.jobs.clone();
     // На свою вкладку переходить незачем; вкладок приватных окон в подсказках нет.
     let own = state
         .window(window)
@@ -148,7 +184,7 @@ pub(super) fn query(window: WindowId, request: u32, text: String) {
             favicon: tab.favicon.clone(),
         })
         .collect();
-    let _ = session.jobs.send(Job::Query(Query {
+    let _ = jobs.send(Job::Query(Query {
         request,
         text,
         tabs,
@@ -192,23 +228,57 @@ pub(super) fn open(window: WindowId, batch: u64, index: usize, new_tab: bool) {
 /// Поток сеанса. Завершается вместе с ним: отправитель уничтожен.
 fn run(session: u64, queue: &Receiver<Job>) {
     let mut pages = None;
-    let mut query = None;
+    let mut bookmarks = Vec::new();
+    let mut query: Option<Query> = None;
+    let mut network = None;
     while let Ok(job) = queue.recv() {
         // Набирают быстрее, чем мы отбираем: нужен только последний запрос.
         for job in std::iter::once(job).chain(queue.try_iter()) {
             match job {
+                Job::Bookmarks(items) => {
+                    bookmarks = items
+                        .into_iter()
+                        .filter_map(|b| {
+                            let url = b.url?;
+                            let folded = Folded::new(&url, &b.title);
+                            Some((url, b.title, folded))
+                        })
+                        .collect();
+                }
                 Job::Pages(read) => {
                     // Прежние страницы освобождаем до того, как готовить новые.
                     drop(pages.take());
                     pages = Some(read.into_iter().map(fold).collect::<Vec<_>>());
                 }
-                Job::Query(next) => query = Some(next),
+                Job::Query(next) => {
+                    network = None;
+                    query = Some(next);
+                }
+                Job::Network(id, engine, rows) => {
+                    if query.as_ref().is_some_and(|q| q.request == id) {
+                        network = Some((SearchEngine::Builtin(engine), rows));
+                    } else {
+                        continue;
+                    }
+                }
             }
         }
         // Запрос храним: после удаления из истории список собирается заново.
         if let (Some(pages), Some(query)) = (&pages, &query) {
             let started = Instant::now();
-            let answer = answer(query, pages, SystemTime::now());
+            let mut answer = answer(query, pages, &bookmarks, SystemTime::now());
+            if let Some((engine, rows)) = &network {
+                for title in rows.iter().take(MAX_ROWS - answer.items.len()) {
+                    answer.items.push(SuggestionItem {
+                        kind: SuggestionKind::Search,
+                        title: title.clone(),
+                        url: String::new(),
+                        favicon: None,
+                    });
+                    // Ответ сервера — только текст запроса, даже если похож на адрес.
+                    answer.targets.push(Target::Url(engine.search_url(title)));
+                }
+            }
             if debug_tabs() {
                 eprintln!(
                     "[encrypt] suggestions: {} of {} pages and {} tabs in {:.1} ms",
@@ -230,13 +300,18 @@ fn fold(page: Page) -> (Page, Folded) {
     (page, folded)
 }
 
-fn answer(query: &Query, pages: &[(Page, Folded)], now: SystemTime) -> Answer {
+fn answer(
+    query: &Query,
+    pages: &[(Page, Folded)],
+    bookmarks: &[(String, String, Folded)],
+    now: SystemTime,
+) -> Answer {
     let tabs: Vec<_> = query
         .tabs
         .iter()
         .map(|tab| Folded::new(&tab.url, &tab.title))
         .collect();
-    let mut candidates = Vec::with_capacity(query.tabs.len() + pages.len());
+    let mut candidates = Vec::with_capacity(query.tabs.len() + pages.len() + bookmarks.len());
     candidates.extend(query.tabs.iter().zip(&tabs).map(|(tab, folded)| {
         let tab = Candidate {
             url: &tab.url,
@@ -246,6 +321,18 @@ fn answer(query: &Query, pages: &[(Page, Folded)], now: SystemTime) -> Answer {
             last_visit: None,
         };
         (tab, folded)
+    }));
+    candidates.extend(bookmarks.iter().map(|(url, title, folded)| {
+        (
+            Candidate {
+                url,
+                title,
+                source: Source::Bookmark,
+                visits: 0,
+                last_visit: None,
+            },
+            folded,
+        )
     }));
     candidates.extend(pages.iter().map(|(page, folded)| {
         let page = Candidate {
@@ -303,7 +390,7 @@ wrap_task! {
                 let Some(session) = state
                     .suggestions
                     .as_mut()
-                    .filter(|session| session.id == self.session)
+                    .filter(|session| session.id == self.session && session.current == Some(answer.request))
                 else {
                     return;
                 };
@@ -353,7 +440,7 @@ mod tests {
             page("https://c.example/", "Погода"),
         ]
         .map(fold);
-        let answer = answer(&query, &pages, SystemTime::UNIX_EPOCH);
+        let answer = answer(&query, &pages, &[], SystemTime::UNIX_EPOCH);
         assert_eq!(answer.request, 7);
         let mut targets = answer.targets.clone();
         targets.sort_by_key(|target| matches!(target, Target::Url(_)));

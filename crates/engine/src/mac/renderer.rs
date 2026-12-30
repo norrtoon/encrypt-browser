@@ -75,7 +75,7 @@ wrap_render_process_handler! {
             } else {
                 match OwnPage::of(&url) {
                     Some(OwnPage::Settings) => (SETTINGS_BRIDGE, SETTINGS_MESSAGE),
-                    Some(OwnPage::History) => (HISTORY_BRIDGE, HISTORY_MESSAGE),
+                    Some(OwnPage::History | OwnPage::Bookmarks | OwnPage::Downloads) => (HISTORY_BRIDGE, HISTORY_MESSAGE),
                     None => return,
                 }
             };
