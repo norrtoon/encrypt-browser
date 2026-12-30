@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Encrypt · Два варианта браузера</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#e9e8f0;color:#252432;font:14px -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+main{width:min(1180px,94%);margin:clamp(18px,4vh,58px) auto}
+header,.row,button,.tabs,.marks,.tools,.address,.nav,.dots,.top{display:flex;align-items:center;gap:8px}
+header{justify-content:space-between;flex-wrap:wrap;margin-bottom:22px}
+h1{font-size:25px;letter-spacing:-.8px;margin:0}small{font-size:11px;font-weight:650;letter-spacing:1.7px;text-transform:uppercase}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:transparent;white-space:nowrap;justify-content:center;padding:8px 10px;border-radius:7px}
+button:hover{background:#88889825}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #a582ff;outline-offset:1px}
+.switch{background:#dad9e3;padding:4px;border-radius:11px;gap:2px}
+.switch button{padding:10px 16px;font-weight:550}
+.switch [aria-pressed=true]{background:white;box-shadow:0 1px 4px #2222}
+.frame{border:1px solid #0003;background:#222229;color:#eaeaf1;box-shadow:0 26px 60px -24px #27243869;border-radius:16px;overflow:hidden;font-size:13px;position:relative;min-height:510px;height:clamp(510px,70vh,740px);display:grid;grid-template-rows:auto auto auto 1fr;grid-template-columns:1fr;--accent:#b79bff;--field:#32323c}
+.top{padding:8px 15px 0;background:#19191f}
+.dots{gap:7px;padding:0 16px 0 1px}
+.dots i{width:12px;height:12px;border-radius:50%;background:#fa655d}
+.dots i+i{background:#f3bc45}.dots i+i+i{background:#49c268}
+.tabs{gap:3px;min-width:0}
+.tabs button{width:clamp(132px,18vw,224px);justify-content:start;color:#bbbcc8;padding:10px 13px;border-radius:9px 9px 0 0}
+.tabs button[aria-pressed=true]{color:white;background:#222229}
+.tabs span{overflow:hidden;text-overflow:ellipsis}
+.tabs svg{margin-left:auto}
+svg.ico{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.45;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.nav{padding:9px 12px 6px;gap:6px}
+.nav>svg{margin:0 5px}
+.address{flex:1;background:var(--field);border-radius:10px;min-width:0;padding:1px 3px 1px 12px;gap:9px}
+.address>span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.path,.address>svg{color:#b1afbf}
+#star{color:var(--accent)}
+#star.saved svg{fill:currentColor}
+.marks{padding:0 12px 7px;gap:2px;overflow:auto}
+.marks button{padding:7px 10px}
+.marks button:first-child{color:var(--accent)}
+.fav{display:inline-grid;place-items:center;background:#addfd6;color:#152b29;width:16px;height:16px;font:bold 11px Georgia;border-radius:5px;flex:none}
+.gold{background:#efc88c}.blue{background:#9ebcff}.rose{background:#efaab3}
+.page{isolation:isolate;position:relative;overflow:hidden;color:#173539;background:#e2e9df}
+.scape{width:100%;height:100%;position:absolute;inset:0;z-index:-1}
+.copy{padding:clamp(18px,3vw,42px) 6%}
+.copy h2{font:normal clamp(42px,6.6vw,90px)/.99 Georgia,serif;letter-spacing:-.045em;margin:20px 0 14px}
+.copy p{font-size:15px;max-width:290px;line-height:1.5;margin:0}
+.copy small{font-size:10px}
+.card{position:absolute;right:144px;top:85px;z-index:3;width:318px;max-width:96%;background:#2a2a33;border:1px solid #ffffff21;color:#f4f2fa;padding:19px;border-radius:14px;box-shadow:0 15px 42px #0a102a40}
+[hidden]{display:none!important}
+h3{margin:0;font-size:16px}
+.card .row{justify-content:space-between}
+label{display:block;margin:16px 0;color:#d1d0db;font-size:12px}
+input,select{margin-top:7px;width:100%;padding:10px 11px;border:1px solid #ffffff30;border-radius:7px;background:#21212a;color:white;font-size:13px}
+.primary{background:#c0acff;color:#251b40;font-weight:600;padding:9px 20px}
+.primary:hover{background:#d3c5ff}
+.danger{color:#ffaaaa}
+#context{padding:6px;width:230px}
+#context button{width:100%;justify-content:flex-start;min-height:33px}
+footer{margin-top:23px;line-height:1.6;display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
+footer b{font-size:16px}footer span{color:#535163}
+#tip{position:absolute;z-index:4;bottom:18px;left:50%;transform:translateX(-50%);background:#20202b;color:white;padding:8px 16px;border-radius:10px}
+#tip:empty{display:none}
+.side .frame{grid-template-columns:224px 1fr;grid-template-rows:auto auto 1fr auto;background:#f5f4fa;color:#272639;--field:#fff;--accent:#6846b4}
+.side .top,.side .tabs,.side .marks,.side .tools{align-items:stretch;flex-direction:column;background:none}
+.side .top{grid-column:1;grid-row:1/3;padding:18px 12px 0}
+.side .dots{padding:0 6px 14px}
+.side .tabs button,.side .marks button,.side .tools button{color:#373449;justify-content:flex-start;width:100%;border-radius:8px;padding:10px 12px}
+.side .tabs button[aria-pressed=true]{background:#e3dcfa;color:#463074;font-weight:600}
+.side .marks{grid-column:1;grid-row:3;padding-top:14px;border-top:1px solid #dfdeea;margin-top:10px}
+.side .tools{grid-column:1;grid-row:4;padding:12px;gap:0}
+.side .nav{grid-column:2;grid-row:1;padding:10px}
+.side .address{border:1px solid #dfdeea}
+.side .address>svg,.side .path{color:#747286}
+.side .page{grid-column:2;grid-row:2/5;margin:0 10px 10px 0;border-radius:12px}
+.side .card{background:#fff;color:#292539;right:20px;top:60px;border-color:#dfdeea}
+.side .card label{color:#514d62}
+.side input,.side select{color:#292539;border-color:#dfdeea;background:#faf9fc}
+.side .danger{color:#af3246}
+.side .primary{background:#6945c4;color:white}
+.side .primary:hover{background:#5737a7}
+.side .copy h2{font-size:clamp(38px,5.6vw,78px)}
+.side .card#context{left:175px;right:auto}
+@media(max-width:800px){.tools span,.tabs svg{display:none}.side .tools span{display:inline}.card{right:12px}.tools{gap:0}.side .frame{grid-template-columns:172px minmax(0,1fr)}.copy p{font-size:13px}.top,.nav{overflow:hidden}.tabs button{max-width:24vw}.side .tabs button{max-width:145px}.dots{padding-right:3px}.switch button{padding:8px}.side .card#context{left:8px}.side .nav>svg{display:none}}
+@media(max-width:520px){.side .copy p{display:none}.side .frame{grid-template-columns:126px minmax(0,1fr)}.side .top,.side .marks,.side .tools{padding-left:4px;padding-right:4px}.side .tabs button{max-width:118px}.tools button{padding:6px}.nav>svg{display:none}.side .copy h2{font-size:30px}.side .card{right:2%}.side .page{margin-right:3px}.dots{gap:4px}.dots i{width:9px;height:9px}.tabs button{padding-inline:5px}footer{gap:3px}}
+</style>
+<main>
+<header><div><small>Encrypt &nbsp; / &nbsp; Макеты</small><h1>Вкладки и закладки</h1></div>
+<div class="row switch"><button id="a">А · Сверху</button><button id="b">Б · Слева</button></div></header>
+<div class="frame">
+<div class="top"><div class="dots"><i></i><i></i><i></i></div><div class="tabs"></div></div>
+<div class="nav"><i data-icon="back"></i><i data-icon="forward"></i><i data-icon="reload"></i>
+<div class="address"><i data-icon="lock"></i><span>atlas.example<span class="path"> / routes / alps</span></span><button id="star" title="Изменить закладку" aria-label="Закладка"><i data-icon="star"></i></button></div></div>
+<div class="tools"><button data-view="История"><i data-icon="history"></i><span>История</span></button><button data-view="Загрузки"><i data-icon="download"></i><span>Загрузки</span></button></div>
+<div class="marks"><button data-view="Закладки"><i data-icon="folder"></i>Закладки</button></div>
+<div class="page">
+<svg class="scape" viewBox="0 0 1100 500" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#e9eee5"/><stop offset="1" stop-color="#b7d2c9"/></linearGradient></defs>
+<path fill="url(#sky)" d="M0 0h1100v500H0z"/><circle fill="#f6c38b" cx="785" cy="173" r="107"/>
+<path fill="#99b5ae" d="M0 385L246 323 374 365 572 224 621 252 753 119 848 236 966 156 1100 244V500H0Z"/>
+<path fill="#507e7e" d="M228 500L529 312 632 294 753 119 703 247 777 212 838 300 914 215 1025 101 1100 165V500Z"/>
+<path fill="#fff9e7" d="M620 254L753 119 807 185 761 165 771 194 737 170 698 224 707 191ZM914 215L1025 101 1100 165 1045 143 1046 174 1000 140 984 178 978 164Z"/>
+<path fill="#285b60" d="M1100 169Q913 367 787 342T342 489V500H1100Z"/>
+<path fill="#16484c" d="M0 370Q267 430 412 391T936 500H0Z"/>
+<path fill="#0c363b" d="M1100 317Q1013 314 824 410T390 500H1100Z"/>
+<path fill="none" stroke="#f7d5a2" stroke-width="4" d="M1000 500Q911 445 723 434T773 386Q918 369 946 344"/>
+</svg>
+<div class="copy"><small>ATLAS &nbsp; / &nbsp; Путеводитель</small><h2>Тропами<br>Альп</h2><p>Три маршрута вдоль горных озёр<br>от Лугано до Люцерна</p></div></div>
+<form class="card" id="editor">
+<div class="row"><h3>Изменить закладку</h3><button type="button" aria-label="Закрыть" id="close"><i data-icon="close"></i></button></div>
+<label>Название<input id="title" required maxlength="38"></label>
+<label>Папка<select id="folder"><option>Закладки</option><option>Путешествия</option><option>Прочитать</option></select></label>
+<div class="row"><button type="button" class="danger" id="del">Удалить</button><button class="primary">Готово</button></div>
+</form>
+<div class="card" id="context" hidden></div><div id="tip" role="status"></div>
+</div>
+<footer><b id="explain"></b><span>Попробуйте звёздочку, правый клик по закладке и переключение вкладок. Изменения только в макете.</span></footer>
+</main>
+<script>
+const icons={"back": "M10 3.5 5.5 8l4.5 4.5", "forward": "M6 3.5 10.5 8 6 12.5", "reload": "M12.5 8a4.5 4.5 0 1 1-1.32-3.18M12.5 3v2.5H10", "lock": "M5 7V5.5a3 3 0 0 1 6 0V7M4.5 7h7a.5.5 0 0 1 .5.5v5a.5.5 0 0 1-.5.5h-7a.5.5 0 0 1-.5-.5v-5a.5.5 0 0 1 .5-.5Z", "star": "m8 2.5 1.65 3.5 3.85.5-2.8 2.65.7 3.85L8 11.15 4.6 13l.7-3.85-2.8-2.65 3.85-.5L8 2.5Z", "history": "M2.8 8a5.2 5.2 0 1 0 1.6-3.75M2.8 3v2.4h2.4M8 5.2V8l2 1.4", "download": "M8 2.500v7.500M4.800 7 8 10.200 11.200 7M3 13h10", "folder": "M2 4.500a1 1 0 0 1 1-1h3l1.500 1.500H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-7.500Z", "close": "M4.5 4.5l7 7m0-7-7 7"}
+const $=s=>document.querySelector(s)
+const icon=k=>'<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="'+icons[k]+'"/></svg>'
+document.querySelectorAll('[data-icon]').forEach(n=>n.outerHTML=icon(n.dataset.icon))
+const pages=[
+ ['Тропами Альп','atlas.example','Тропами','Альп','Три маршрута вдоль горных озёр от Лугано до Люцерна',''],
+ ['Путевые заметки','notes.example','Дневник','поездки','Список вещей, билеты и адреса отелей','gold'],
+ ['Карта озёр','maps.example','Озёра','Швейцарии','Маршрут на выходные в окрестностях Люцерна','blue']]
+const marks=pages.map((p,i)=>({name:['Тропами Альп','Дневник','Карта'][i],folder:'Закладки'}))
+const menu=$('#context'),form=$('#editor'),tools=$('.tools')
+let selected=0,editing=0,timer
+function closeAll(){menu.hidden=form.hidden=true}
+function note(message){$('#tip').textContent=message;clearTimeout(timer);timer=setTimeout(()=>$('#tip').textContent='',2500)}
+function edit(i){
+ closeAll();editing=i;form.hidden=false;$('#title').value=marks[i]?.name||pages[i][0]
+ $('#folder').value=marks[i]?.folder||'Закладки';$('#del').hidden=!marks[i]
+ $('h3').textContent=marks[i]?'Изменить закладку':'Добавить закладку'
+}
+function remove(i){marks[i]=null;closeAll();draw();note('Закладка удалена')}
+function choose(i){selected=i;closeAll();draw()}
+function options(list,at){
+ closeAll();menu.replaceChildren()
+ for(const [label,fn,danger] of list){
+  const b=document.createElement('button');b.textContent=label;b.onclick=fn
+  if(danger)b.className='danger';menu.append(b)
+ }
+ menu.hidden=false
+ const r=at.getBoundingClientRect(),parent=$('.frame').getBoundingClientRect()
+ menu.style.left=Math.max(4,Math.min(r.left-parent.left,parent.width-menu.offsetWidth-6))+'px'
+ menu.style.top=Math.min(r.bottom-parent.top+3,parent.height-menu.offsetHeight-5)+'px'
+}
+function draw(){
+ $('.tabs').replaceChildren()
+ $('.marks').querySelectorAll('.link').forEach(el=>el.remove())
+ pages.forEach((p,i)=>{
+  const badge='<i class="fav '+p[5]+'">'+p[1][0].toUpperCase()+'</i>'
+  const tab=document.createElement('button')
+  tab.innerHTML=badge+'<span>'+p[0]+'</span>';tab.setAttribute('aria-pressed',selected===i)
+  tab.onclick=()=>choose(i);$('.tabs').append(tab)
+  if(!marks[i])return
+  const link=document.createElement('button');link.className='link'
+  link.innerHTML=badge;link.append(marks[i].name);link.title=marks[i].folder
+  link.onclick=()=>choose(i)
+  link.oncontextmenu=e=>{e.preventDefault();options([['Открыть',()=>choose(i)],['Изменить…',()=>edit(i)],['Удалить',()=>remove(i),true]],link)}
+  $('.marks').append(link)
+ })
+ const p=pages[selected]
+ $('.address>span').textContent=p[1];$('.copy h2').innerHTML=p[2]+'<br>'+p[3];$('.copy p').textContent=p[4]
+ $('.copy small').textContent=p[1].split('.')[0].toUpperCase()+'   /   Путеводитель'
+ $('#star').classList.toggle('saved',!!marks[selected])
+ $('#star').title=marks[selected]?'Изменить закладку':'Добавить закладку'
+}
+function layout(side){
+ document.body.classList.toggle('side',side)
+ if(side)$('.frame').append(tools);else $('.nav').append(tools)
+ $('#a').setAttribute('aria-pressed',!side);$('#b').setAttribute('aria-pressed',side)
+ $('#explain').textContent=side?'Б. Длинные списки остаются на виду.':'А. Вся ширина окна остаётся сайту.'
+ menu.hidden=true;menu.style.left='';draw();edit(selected)
+}
+$('#a').onclick=()=>layout(false);$('#b').onclick=()=>layout(true)
+$('#star').onclick=()=>!form.hidden&&editing===selected?closeAll():edit(selected)
+$('#close').onclick=closeAll;$('#del').onclick=()=>remove(editing)
+form.onsubmit=e=>{e.preventDefault();marks[editing]={name:$('#title').value.trim()||pages[editing][0],folder:$('#folder').value};draw();closeAll();note('Сохранено · '+marks[editing].folder)}
+document.querySelectorAll('[data-view]').forEach(btn=>btn.onclick=()=>{
+ const list=btn.dataset.view==='Закладки'?marks.flatMap((m,i)=>m?[[m.name,()=>choose(i)]]:[]):pages.map((p,i)=>[p[0],()=>choose(i)])
+ options(btn.dataset.view==='Загрузки'?[['Маршрут.pdf · 2,4 МБ',closeAll]]:list.length?list:[['Закладок пока нет',closeAll]],btn)
+})
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeAll()})
+$('.page').onclick=closeAll
+layout(location.hash==='#b')
+</script>
+</html>

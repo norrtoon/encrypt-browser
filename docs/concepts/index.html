@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Encrypt — три сценария</title>
+<style>
+*{box-sizing:border-box}body{font:14px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#24232e;background:#e8e9ef;margin:0}
+button,input{font:inherit;color:inherit;background:none;border:0}button,.row,.bar,.url,.toolbar,.tab,.modes,.dots,.brand,.links,.head,footer{display:flex;align-items:center;gap:8px}
+button{padding:8px 10px;cursor:pointer;justify-content:center;border-radius:8px;white-space:nowrap}button:hover{background:#8888a12b}button:focus-visible,input:focus-visible{outline:2px solid #9884ff;outline-offset:2px}button svg,.ico{width:18px;height:18px;flex:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;fill:none}
+main{width:min(1240px,95%);margin:clamp(14px,3vh,36px) auto}
+.head{justify-content:space-between;margin-bottom:19px}.brand{font-size:21px;font-weight:660;letter-spacing:-.7px}.brand span{color:#767481;font-weight:450;font-size:15px;letter-spacing:0;margin-left:8px}
+.logo{width:30px;height:30px;fill:currentColor;stroke:none}
+.modes{gap:5px}.modes button{padding:10px 17px;font-weight:550}.modes button[aria-pressed=true]{color:white;background:#272634}
+.frame{height:clamp(535px,77vh,805px);position:relative;overflow:hidden;border-radius:17px;box-shadow:0 22px 48px -22px #17162d66,0 0 0 1px #17162d21;display:flex;flex-direction:column;font-size:13px;isolation:isolate;--key:#b29aff}
+footer{align-items:baseline;margin:22px 0 0;gap:16px}footer strong{font-size:17px;letter-spacing:-.4px}footer span{color:#565562;line-height:1.5}footer button{margin-left:auto;color:#514c61;font-size:13px}
+.bar,.toolbar{flex:none;padding:0 13px;gap:5px;height:47px}.bar button,.toolbar button{padding:7px}.dots{gap:7px;padding:0 17px 0 5px}.dots i{width:12px;height:12px;border-radius:50%;background:#ff6159}.dots i+i{background:#ffbd44}.dots i+i+i{background:#29c940}
+.grow{flex:1;min-width:0}.url{min-width:0;flex:1;height:33px;padding:0 5px 0 12px;border-radius:9px;gap:8px}.url span,.tab span,.clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.url svg{width:16px}.url .star[aria-pressed=true] svg{fill:var(--key);color:var(--key)}
+.tab{padding:8px 13px!important;min-width:0;justify-content:flex-start;max-width:225px;flex:1}.tab svg{width:15px;margin-left:auto}.fav{font:bold 11px system-ui;border-radius:5px;display:inline-grid;color:#1c1b25;place-items:center;width:17px;height:17px;flex:none;background:#f5c091}.fav:nth-child(odd){font-style:normal}
+.space{display:flex;flex:1;min-height:0;position:relative}.links{padding:0 12px 6px;font-size:12px;gap:2px;overflow:auto;flex:none}.links button{padding:6px 9px}.links .ico{width:15px;height:15px}
+hr{border:0;border-top:1px solid #88889840;margin:8px 0}
+kbd{font:12px system-ui;padding:3px 6px;border:1px solid #9995;border-radius:5px;white-space:nowrap}
+.pop{position:absolute;z-index:10;top:48px;right:14px;width:min(340px,94%);padding:10px;border-radius:14px;background:#fff;color:#282733;box-shadow:0 18px 64px #0a0a2040,0 0 0 1px #7774;max-height:80%;overflow:auto}
+.pop h3{font-size:15px;margin:4px 8px 10px}.pop button{width:100%;justify-content:flex-start;padding:10px}.pop p{margin:8px;line-height:1.5}.pop input{padding:10px;width:100%;border:1px solid #8885;border-radius:8px;margin:5px 0}.pop .danger{color:#b32640}
+[hidden]{display:none!important}
+#tip{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);background:#252530;color:white;box-shadow:0 4px 16px #1112;padding:12px 17px;border:1px solid #fff3;border-radius:10px;z-index:12;font-size:13px}#tip:empty{display:none}
+.spectrum{background:#171520;color:#e5e1f1}.spectrum .bar{height:54px;background:#211e30;border-bottom:1px solid #ffffff0d}.spectrum .url{background:#161420;color:#c9c1df;max-width:750px;margin:auto}
+.rail{display:flex;flex-direction:column;align-items:center;padding:12px 9px;gap:6px;background:#211e30}
+.rail button{width:40px;height:40px;border-radius:12px}.rail .fav{width:23px;height:23px;border-radius:7px;font-size:14px}
+.rail .on{background:#514173;color:#dac7ff;box-shadow:inset 0 0 0 1px #846ab1}
+.rail hr{width:25px}.rail .logo{width:23px;height:23px}
+.home{position:relative;isolation:isolate;background:radial-gradient(ellipse at 57% 80%,#352565,transparent 62%),#13111f;display:grid;place-items:center;overflow:hidden}
+#waves{width:100%;height:100%;inset:0;position:absolute;z-index:-1}
+.center{width:min(570px,83%);margin-bottom:9%;text-align:center}
+.word{font-size:clamp(38px,4.6vw,64px);font-weight:610;letter-spacing:-.06em;justify-content:center;gap:14px;margin-bottom:29px;color:#f6f3ff}
+.word svg{width:1em;height:1em;color:#c2adff}
+.search{display:flex;background:#292538;border:1px solid #70618f;box-shadow:0 10px 34px #100a2545,0 0 0 4px #a789fc0a;border-radius:18px;padding:8px 12px 8px 19px;gap:12px;align-items:center;color:#c1b6da;min-height:60px}
+.search:focus-within{border-color:#c5b4ff}.search input{outline:none;flex:1;min-width:0;font-size:16px;color:white}.search input::placeholder{color:#bbb4cd}
+.search button{background:#bda7fc;color:#241d3a;border-radius:11px;padding:10px}
+.home .links{justify-content:center;margin:18px auto 0;gap:7px;padding:0;flex-wrap:wrap}
+.home .links button{padding:9px 12px;border-radius:11px;background:#282337e6;border:1px solid #a392ed30}.home .links button:hover{background:#473b63}
+.home .status{position:absolute;bottom:14px;right:17px;font-size:12px;color:#eee9ff;background:#171429db;border-radius:18px}
+.spectrum .pop{background:#28243a;color:#f5f2ff}.spectrum .danger{color:#ffadbd}
+.spectrum .command{width:min(570px,87%);left:50%;top:18%;transform:translateX(-50%);padding:14px}
+.duet{background:#f5f5f7;color:#303239;--key:#5852c9}
+.duet .bar{background:#e5e6e9;height:43px;padding-top:4px}
+.duet .tab.on{background:#fafafd;box-shadow:0 1px 3px #20203916}.duet .toolbar{height:45px}
+.duet .url{background:white;border:1px solid #d9dadd}
+.duet .pair{display:flex;align-items:center;gap:6px;flex:1;min-width:0;background:#d8d8e5;border-radius:12px;padding:3px}
+.duet .pair .url{border:0;height:30px}
+.duet .pair .url:first-child{box-shadow:0 0 0 2px #7166d9}
+.duet .split{background:#dfdcfc;color:#453698;font-weight:550}
+.duet .space{padding:0 8px 8px;gap:7px}
+.product{flex:1;position:relative;overflow:hidden;border-radius:12px;isolation:isolate;padding:clamp(15px,2vw,30px);min-width:0}
+.product:first-child{background:linear-gradient(135deg,#ffd2a7,#fca25c 65%,#f58239);color:#462111}
+.product+.product{color:#253b46;background:linear-gradient(140deg,#e0ece8,#bed0d3 72%,#9bb5bd)}
+.product h2{font:750 clamp(40px,5.1vw,82px)/1 system-ui;letter-spacing:-.055em;margin:8px 0 4px}
+.product+.product h2{font:italic 500 clamp(42px,5.5vw,86px)/1 Georgia;letter-spacing:-.045em}
+.product p{font-size:14px;margin:8px 0;font-weight:500}.product .price{font-size:18px;font-weight:650;position:absolute;right:6%;top:8%}
+.instrument{width:94%;height:68%;position:absolute;left:3%;bottom:6%;z-index:-1}
+.spec{position:absolute;bottom:4%;left:5%;right:5%;display:flex;justify-content:space-between;align-items:center;gap:12px;font-weight:550}
+.product:first-child .spec{right:16%}.product:nth-child(2) .spec{left:16%}
+.compare{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);background:#282535;color:#fff;box-shadow:0 8px 18px #30294145;border-radius:24px;padding:12px 18px;font-weight:550}
+.compare:hover{background:#454053}
+.course{background:#172a32;color:#e0edee;--key:#8ae0d6}
+.course .bar{background:#12222a;height:44px}
+.course .tab.on{background:#304851;color:white}
+.course .url{background:#0e2028;max-width:850px}
+.course .toolbar{padding-bottom:6px}.course .agent{color:#092e30;background:#83dbcf;padding:8px 14px;font-weight:600}
+.course .space{padding:0 8px 8px;gap:8px}
+.map{position:relative;overflow:hidden;border-radius:11px;color:#142f38;background:#b0cfda;isolation:isolate}
+.map>svg{width:100%;height:100%;position:absolute;inset:0;z-index:-1}
+.mapTitle{position:absolute;top:18px;left:18px;background:#f6f8eb;padding:15px 20px;border-radius:10px;box-shadow:0 5px 12px #25413819}
+.mapTitle b{display:block;font-size:23px;letter-spacing:-.7px;margin-bottom:4px}.mapTitle span{font-size:12px}
+.scale{position:absolute;bottom:20px;left:25px;font:600 12px system-ui;border-bottom:2px solid;padding:3px 18px}
+.assistant{width:clamp(300px,29%,372px);padding:12px 15px 10px;display:flex;flex-direction:column;overflow:auto;gap:14px}
+.assistant h3{font-size:17px;margin:0}.assistant h3 svg{color:#86ded4}
+.request{background:#324b55;align-self:flex-end;border-radius:14px 14px 4px 14px;padding:13px 15px;max-width:94%;line-height:1.48;font-size:14px}
+.assistant p{margin:0;line-height:1.55;color:#c3d7da}
+.steps{padding:0;list-style:none;margin:0}.steps li{padding:8px 0;display:flex;align-items:center;gap:10px}
+.tick{border:1px solid #6ec8be;width:17px;height:17px;display:grid;place-items:center;border-radius:50%;color:#8ae0d6;font-size:11px}.steps li:last-child .tick{border-style:dashed}
+.access{border:1px solid #547078;border-radius:12px;padding:13px}.access b{display:block;margin:0 0 6px;font-size:14px}.access .row{margin-top:12px}
+.access button{background:#304750;flex:1}.access button:first-child{background:#9ee0d6;color:#153b37;font-weight:600}
+.assistant .foot{margin-top:auto;display:flex;align-items:center;justify-content:space-between;color:#b5d2d6;font-size:12px;gap:4px}
+.foot button{color:#ffb7ab;border:1px solid #ffb7ab66}
+@media(max-width:900px){.brand span,.wide,.product .price{display:none}.modes button{padding:9px}.duet .toolbar>button:not(.split){display:none}.product p{font-size:12px}.spec span:last-child{display:none}.product:nth-child(2) .spec{justify-content:flex-end}.assistant{padding:7px}.frame{height:650px}.mapTitle{left:9px;top:9px}.mapTitle b{font-size:18px}}
+@media(max-width:680px){.head{flex-direction:column;gap:10px}.frame{height:660px}.toolbar,.bar{padding-left:6px;padding-right:6px;gap:1px}.dots{padding-right:4px;gap:4px}.dots i{width:9px;height:9px}.navicon,.tab svg,.search kbd, .toolbar .extra{display:none}.rail{padding:10px 4px}.word{font-size:38px}.center{width:92%}.search{padding:6px;gap:3px;min-height:48px}.search input{font-size:13px}.home .links{gap:5px}.home .links button{padding:8px}.duet .space{flex-direction:column}.product h2,.product+.product h2{font-size:36px}.product p{margin:0}.instrument{height:64%;bottom:4%;left:6%}.spec{font-size:11px}.duet .pair .url{padding:0 4px;gap:3px}.duet .url>svg{display:none}.duet .pair{gap:1px}.duet .pair button{padding:3px}.compare{bottom:50%;transform:translate(-50%,50%);padding:9px 16px}.course .space{flex-direction:column}.assistant{width:100%;max-height:63%;gap:8px;flex:none}.course .mapTitle{padding:8px}.course .scale{display:none}.mapTitle b{font-size:14px}.mapTitle span{font-size:11px}.course .tab{padding:7px!important}.course .toolbar button{padding:7px}.course .agent{font-size:12px}.spectrum .bar button.extra{display:none}.course .links{display:none}.tab{gap:3px}.status{font-size:11px!important}footer{flex-wrap:wrap;gap:7px}footer button{margin:0}.course .foot{padding:3px}.spectrum .bar button{padding:5px}.spectrum .url{padding-left:6px;gap:3px}}
+@media(max-width:480px){
+.modes{gap:0}.modes button{padding:9px 7px;font-size:12px}
+.duet .pair .url span{font-size:11px}.duet .split{font-size:11px}.duet .split svg{display:none}
+.search .ico:first-child:not(button svg){display:none}.rail button{width:34px}.home .status{font-size:10px!important}
+.course .toolbar .agent{padding:8px 6px;gap:4px}.course .mapTitle{top:5px;left:5px}
+.course .mapTitle span{display:none}.assistant{max-height:71%;gap:6px;font-size:12px}.request,.access{padding:9px 11px}.steps li{padding:4px 0}.assistant h3{font-size:15px}.assistant p,.request{font-size:13px}.access .row{margin-top:6px}.access button{padding:7px 8px}.course .mapTitle b{margin:0}
+}
+</style>
+<main>
+<div class="head"><div class="brand"><div id="brand"></div>Encrypt<span>Студия интерфейса</span></div>
+<nav class="modes" aria-label="Выбрать концепцию"><button>01 · Спектр</button><button>02 · Дуэт</button><button>03 · Курс</button></nav></div>
+<section id="screen" class="frame" aria-label="Интерактивный макет"></section>
+<footer><strong></strong><span></span><button id="reset">Сбросить макет</button></footer>
+</main>
+<script>
+const icons={"back": "M10 3.5 5.5 8l4.5 4.5", "forward": "M6 3.5 10.5 8 6 12.5", "reload": "M12.5 8a4.5 4.5 0 1 1-1.32-3.18M12.5 3v2.5H10", "lock": "M5 7V5.5a3 3 0 0 1 6 0V7M4.5 7h7a.5.5 0 0 1 .5.5v5a.5.5 0 0 1-.5.5h-7a.5.5 0 0 1-.5-.5v-5a.5.5 0 0 1 .5-.5Z", "star": "m8 2.5 1.65 3.5 3.85.5-2.8 2.65.7 3.85L8 11.15 4.6 13l.7-3.85-2.8-2.65 3.85-.5L8 2.5Z", "history": "M2.8 8a5.2 5.2 0 1 0 1.6-3.75M2.8 3v2.4h2.4M8 5.2V8l2 1.4", "download": "M8 2.500v7.500M4.800 7 8 10.200 11.200 7M3 13h10", "folder": "M2 4.500a1 1 0 0 1 1-1h3l1.500 1.500H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-7.500Z", "close": "M4.5 4.5l7 7m0-7-7 7", "tabs": "M4.500 5.500v-2h9v7h-2M2.500 5.500h9v7h-9z", "gear": "M8 5.75a2.25 2.25 0 1 0 0 4.5 2.25 2.25 0 0 0 0-4.5ZM8 1.75v1.5M8 12.75v1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M1.75 8h1.5M12.75 8h1.5M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05", "sparkle": "M8 1.5c.5 3.2 1.8 4.5 5 5-3.2.5-4.5 1.8-5 5-.5-3.2-1.8-4.5-5-5 3.2-.5 4.5-1.8 5-5Z", "shield": "M8 2 3 4v3.5c0 3 2.2 5.4 5 6.5 2.8-1.1 5-3.5 5-6.5V4L8 2Z", "sidebar": "M2.5 3.5h11v9h-11zM6.5 3.5v9", "search": "M7 2.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9ZM10.3 10.3l3.2 3.2", "plus": "M8 3.5v9M3.5 8h9"}
+const $=s=>document.querySelector(s),screenEl=$('#screen')
+const logo='<svg class="logo" viewBox="0 0 36 36" aria-hidden="true"><path d="M2 11 18 2l16 9-6 3.5L18 9 8 14.5zm0 7.5 16-9 6 3.5-16 9zm0 7.5 26-14.5 6 3.5-16 9 5 2.8 6-3.3 5 3L23 33l-11-6-4 2z"/></svg>'
+$('#brand').innerHTML=logo
+const icon=k=>'<svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><path d="'+icons[k]+'"/></svg>'
+const btn=(k,title,action,cls='',label='')=>`<button class="${cls}" data-act="${action}" title="${title}" aria-label="${title}">${icon(k)}${label}</button>`
+const dots='<div class="dots"><i></i><i></i><i></i></div>'
+const fav=(letter,bg)=>`<i class="fav" style="background:${bg}">${letter}</i>`
+const tab=(title,i,color,on=false)=>`<button class="tab ${on?'on':''}" data-act="tab${i}">${fav(title[0],color)}<span>${title}</span>${on?icon('close'):''}</button>`
+const url=(text,i=0)=>`<div class="url">${icon('lock')}<span class="grow">${text}</span>${btn('star','Закладка','star'+i,'star')}</div>`
+const nav=btn('back','Назад','back','navicon')+btn('forward','Вперёд','forward','navicon')+btn('reload','Обновить','reload','navicon')
+const tools=btn('history','История','history','extra')+btn('download','Загрузки','download','extra')
+const plus=btn('plus','Новая вкладка','new')
+const names=['spectrum','duet','course']
+const texts=[['Одна строка для всего','Нажмите ⌘K или введите «История» и нажмите Enter. Откройте щит, чтобы посмотреть доступы.'],['Две страницы в одной вкладке','Нажмите «Сравнить» или переключитесь на просмотр по одной странице. У каждой страницы своя звёздочка.'],['Ассистент под контролем','Разрешите доступ к расписанию или остановите задачу. Все действия имитируются.']]
+const saved=['Почта','Дизайн','Музыка','Поездки']
+const palette=['#e4abff','#f3b78d','#98e1d9','#a9c6ff']
+function links(){return '<div class="links">'+saved.map((l,i)=>`<button data-act="link${i}">${fav(l[0],palette[i])}${l}</button>`).join('')+'</div>'}
+let mode=0,timer,paired=true,active=0,stopped=false,ok=false,bookmarks=new Set()
+function waves(){
+ let art=''
+ for(let i=0;i<84;i++){
+  const t=i/83
+  art+=`<path stroke="hsl(${246+44*t} 85% ${57+t*20}%)" opacity="${.32+t*.42}" d="M-10 ${187+t*330}C 198 ${670-290*t} 338 ${265+440*t} 609 ${477+62*t} S 975 ${18+660*t} 1220 ${303+177*t}"/>`
+ }
+ return `<svg id="waves" preserveAspectRatio="none" viewBox="0 0 1200 640" fill="none" stroke-width=".95">${art}</svg>`
+}
+function spectrum(){
+ return `<div class="bar">${dots}${nav}${url('Новая вкладка')}${tools}${btn('shield','Приватность','privacy')}${btn('sparkle','Ассистент','ai')}</div>
+ <div class="space"><aside class="rail"><button class="on" data-act="new" title="Стартовая страница">${logo}</button>${saved.map((s,i)=>`<button title="${s}" data-act="link${i}">${fav(s[0],palette[i])}</button>`).join('')}<hr>${plus}<div class="grow"></div>${btn('tabs','Все вкладки','tabs')}${btn('gear','Настройки','settings')}</aside>
+ <div class="home grow">${waves()}<div class="center"><div class="word row">${logo}Encrypt</div>
+ <form class="search">${icon('search')}<input aria-label="Поиск вкладок и команд" placeholder="Найти вкладку или действие" autocomplete="off"><kbd>⌘ K</kbd>${btn('forward','Поиск','find')}</form>${links()}</div>
+ ${btn('shield','Доступы сайтов','privacy','status','Камера и микрофон выключены')}</div></div>`
+}
+function synth(i){
+ const id=i?'b':'a', body=i?'#f3f4eb':'#343333',face=i?'#dde2dc':'#19191c',dark=i?'#273842':'#0b0b0d',paper=i?'#20313e':'#e8e8e8'
+ let controls=''
+ const rect=(x,y,w,h,r,fill)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}"/>`
+ const circle=(x,y,r,c)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`
+ for(let j=0;j<7;j++){
+  const x=163+44*j,y=45
+  controls+=circle(x,y,17,dark)+circle(x,y-3,15,'url(#knob'+id+')')+circle(x,y-5,12,j===6?'#fa5c30':'#393b3a')+`<path d="M${x} 40v-10" stroke="#eee" stroke-width="2" transform="rotate(${j*44-88} ${x} 40)"/>`
+ }
+ for(let j=0;j<16;j++)controls+=rect(24+j*27,81,19,5,2,[0,4,5,9,11,14].includes(j)?'#ff613a':i?'#adb7b6':'#48484b')
+ if(i){
+  for(let j=0;j<16;j++) controls+=rect(22+j*27,105,24,99,3,'#8e9999')+rect(22+j*27,102,24,97,3,'#fffefa')
+  for(let j=0;j<15;j++) if(![2,6].includes(j%7))controls+=rect(40+j*27,101,15,61,2,'#142328')+rect(41+j*27,101,13,55,2,'#343c40')
+ }else{
+  for(let j=0;j<20;j++){
+   const x=22+j%10*43,y=103+Math.floor(j/10)*50
+   controls+=rect(x,y+4,38,42,5,'#08090b')+rect(x,y,38,41,5,[0,3,7,13].includes(j)?'#fd6833':j<10?'#bcb8b0':'#e4ddcf')+`<text x="${x+5}" y="${y+12}" font-size="8" fill="#343333">${j+1}</text>`
+  }
+ }
+ return `<svg class="instrument" viewBox="0 0 580 350" aria-label="Эскиз инструмента"><defs>
+ <linearGradient id="case${id}" x2=".2" y2="1"><stop stop-color="${body}"/><stop offset="1" stop-color="${face}"/></linearGradient>
+ <linearGradient id="knob${id}"><stop stop-color="#858581"/><stop offset=".5" stop-color="#444642"/><stop offset="1" stop-color="#101110"/></linearGradient>
+ <filter id="shadow${id}" x="-50%" width="200%" height="220%"><feGaussianBlur stdDeviation="13"/></filter></defs>
+ <g transform="translate(55 55) rotate(${i?8:-9} 235 115)">
+ <rect x="6" y="30" width="471" height="226" rx="25" fill="#160e0c" opacity=".37" filter="url(#shadow${id})"/>
+ ${rect(0,12,470,226,16,i?'#919ea2':'#161619')}${rect(0,4,470,226,16,i?'#c0c9c8':'#232325')}${rect(0,0,470,225,16,'url(#case'+id+')')}
+ ${rect(21,18,111,48,6,'#0f1519')}<path d="M29 44l11-2 6-12 9 25 10-28 7 23 8-13 10 6 7-3 8 2h19" fill="none" stroke="${i?'#8bd2eb':'#ff8752'}" stroke-width="2"/>
+ ${controls}<text x="22" y="217" font-size="7" letter-spacing="2" fill="${paper}">${i?'FORMA    /    16':'KONTUR    /    R2'}</text></g></svg>`
+}
+function duet(){
+ const products=['Контур R2','Форма 16']
+ const page=i=>`<article class="product"><h2>${products[i]}</h2><p>${i?'Клавишный синтезатор':'Сэмплер и драм-машина'}</p><div class="price">${i?'CHF 329':'CHF 249'}</div>${synth(i)}
+ <div class="spec"><span>${i?'16 клавиш':'20 пэдов'}</span><span>${i?'8 голосов':'12 дорожек'}</span></div></article>`
+ return `<div class="bar">${dots}${tab(paired?'Контур + Форма':products[active],0,'#ffa270',true)}${tab('Студия',1,'#96c5e9')}${tab('Список покупок',2,'#ced69e')}${plus}<div class="grow"></div>${tools}</div>
+ <div class="toolbar">${nav}<div class="pair">${paired||!active?url('kontur.example',0):''}${paired?icon('sidebar'):''}${paired||active?url('forma.example',1):''}</div>
+ ${btn('sidebar','Изменить режим','split','split',paired?'По одной':'Рядом')}${btn('sparkle','Сравнить','compare')}</div>
+ ${links()}<div class="space">${paired?page(0)+page(1):page(active)}
+ ${paired?btn('sparkle','Сравнить','compare','compare','Сравнить'):btn('tabs','Сменить страницу','other','compare','Другой инструмент')}</div>`
+}
+function terrain(){
+ let lines='',trees=''
+ for(let j=0;j<5;j++){
+  const [cx,cy]=[[60,190],[558,40],[748,402],[152,604],[384,367]][j]
+  for(let n=1;n<42;n++){
+   let d=''
+   for(let k=0;k<121;k++){
+    const a=k*Math.PI/60,l=(5+n*6)*(1+.17*Math.sin(3*a+.025*n+j)+.12*Math.cos(6*a-.03*n)+.04*Math.sin(14*a+j))
+    d+=(k?'L':'M')+Math.round(cx+l*1.22*Math.cos(a))+' '+Math.round(cy+l*.84*Math.sin(a))
+   }
+   lines+=`<path d="${d}" opacity="${n%5?.29:.58}" stroke-width="${n%5?.8:1.25}"/>`
+  }
+ }
+ for(let j=0;j<700;j++){
+  const x=(j*379)%960,y=(j*103)%631
+  if(Math.sin(x/75)+Math.cos(y/56)>.48)trees+=`<path d="M${x} ${y}l4 -7 4 7z" fill="#4f846a" opacity=".36"/>`
+ }
+ return `<svg viewBox="0 0 940 640" preserveAspectRatio="xMidYMid slice" aria-label="Вымышленная карта маршрута"><defs>
+ <linearGradient id="land" x2=".75" y2="1"><stop stop-color="#dfe8cb"/><stop offset=".6" stop-color="#bfd7ba"/><stop offset="1" stop-color="#e7ebd2"/></linearGradient>
+ <linearGradient id="water" x2=".2" y2="1"><stop stop-color="#78bac5"/><stop offset="1" stop-color="#479aa9"/></linearGradient></defs>
+ <rect width="940" height="640" fill="url(#land)"/>
+ <path fill="#8cbc98" opacity=".58" d="M0 33Q222 196 66 328T440 470T550 665H0ZM350 0Q540 300 870 238L940 474V0Z"/>
+ <g fill="none" stroke="#607b59">${lines}</g>${trees}
+ <path d="M-10 510Q105 485 119 429T252 324Q424 289 445 163T684 100Q780 119 798 52L834 -10H975V190Q774 142 684 187T562 302Q520 382 391 363Q274 340 230 459T191 680H-10Z" fill="url(#water)" stroke="#e9eedf" stroke-width="5"/>
+ <path d="M120 680Q400 490 515 539T748 338L980 288" stroke="#f5f1d8" fill="none" stroke-width="8"/>
+ <path d="M286 482Q277 420 335 404T480 420Q549 417 577 345T649 256Q712 195 791 236" fill="none" stroke="white" stroke-width="11" stroke-linecap="round"/>
+ <path d="M286 482Q277 420 335 404T480 420Q549 417 577 345T649 256Q712 195 791 236" fill="none" stroke="#df6034" stroke-width="6" stroke-linecap="round"/>
+ <g fill="#1d3c44" stroke="white" stroke-width="5"><circle cx="286" cy="482" r="11"/><circle cx="526" cy="401" r="8"/><circle cx="791" cy="236" r="11"/></g>
+ <g font-family="system-ui" font-weight="650" font-size="21" fill="#21424a" stroke="#edf3db" stroke-width="5" paint-order="stroke"><text x="281" y="518">Озёрная</text><text x="558" y="416">Перевал</text><text x="705" y="278">Северная</text></g>
+ <text x="331" y="319" fill="#124859" font-size="22" font-family="Georgia" font-style="italic" transform="rotate(-27 331 319)">озеро Луна</text></svg>`
+}
+function course(){
+ return `<div class="bar">${dots}${tab('Маршрут вдоль озера',0,'#8adac8',true)}${tab('Расписание поездов',1,'#ffba8b')}${tab('Мои заметки',2,'#cec0fb')}${plus}<div class="grow"></div>${tools}</div>
+ <div class="toolbar">${nav}${url('trails.example / luna')}${btn('shield','Доступы','privacy')}${btn('sparkle','Ассистент','toggle','agent','Ассистент')}</div>
+ ${links()}<div class="space"><div class="map grow">${terrain()}<div class="mapTitle"><b>Вдоль озера Луна</b><span>8,4 км &nbsp; · &nbsp; 2 ч 15 мин &nbsp; · &nbsp; ↑ 310 м</span></div><span class="scale">1 км</span></div>
+ <aside class="assistant"></aside></div>`
+}
+function task(){
+ $('.assistant').innerHTML=`<div class="row"><h3 class="row grow">${icon('sparkle')}План поездки</h3>${btn('close','Закрыть панель','toggle')}</div>
+ <div class="request">Подбери обратный поезд после прогулки. Хочу вернуться до 18:00.</div>
+ <p>Если выйти в 12:00, на станции Северная вы будете около 14:15.</p>
+ <ul class="steps"><li><span class="tick">✓</span>Маршрут прочитан</li><li><span class="tick">✓</span>Время в пути учтено</li><li><span class="tick">${ok?'✓':stopped?'×':'3'}</span>Расписание поездов</li></ul>
+ <div class="access">${ok?'<b>Поезд в 14:42</b><p>До отправления 27 минут. Прибытие в 16:05. Билет не куплен.</p>':stopped?'<b>Задача остановлена</b><p>Расписание осталось закрытым.</p>':'<b>Прочитать ещё одну вкладку?</b><p>Только «Расписание поездов» на rail.example. Доступ на один раз.</p><div class="row"><button data-act="allow">Разрешить</button><button data-act="stop">Отказать</button></div>'}</div>
+ <div class="foot"><span>Демо · ${ok?'Завершено':stopped?'Остановлено':'Жду разрешения'}</span><button data-act="${ok||stopped?'restart':'stop'}">${ok||stopped?'Заново':'Остановить'}</button></div>`
+}
+const actions={tabs:'Все вкладки',history:'История',download:'Загрузки',ai:'Ассистент',privacy:'Разрешения сайтов',settings:'Настройки',link0:'Почта',link1:'Дизайн',link2:'Музыка',link3:'Поездки'}
+function render(){
+ screenEl.className='frame '+names[mode]
+ screenEl.innerHTML=[spectrum,duet,course][mode]()+'<section hidden class="pop"></section><div role="status" id="tip"></div>'
+ if(mode===2)task()
+ if(!mode)$('.search').onsubmit=e=>{e.preventDefault();commands($('.search input').value)}
+ document.querySelectorAll('.modes button').forEach((b,i)=>b.setAttribute('aria-pressed',i===mode))
+ $('footer strong').textContent=texts[mode][0];$('footer span').textContent=texts[mode][1]
+ document.querySelectorAll('.star').forEach(b=>b.setAttribute('aria-pressed',bookmarks.has(mode+b.dataset.act)))
+}
+function switchTo(i){mode=i;paired=true;active=0;ok=stopped=false;location.hash=names[i];render()}
+document.querySelectorAll('.modes button').forEach((b,i)=>b.onclick=()=>switchTo(i))
+$('#reset').onclick=()=>{bookmarks.clear();switchTo(mode)}
+function note(text){clearTimeout(timer);$('#tip').textContent=text;timer=setTimeout(()=>$('#tip').textContent='',2600)}
+function pop(title,body,command=false){
+ const p=$('.pop');p.hidden=false;p.classList.toggle('command',command);p.innerHTML='<div class="row"><h3 class="grow">'+title+'</h3><button style="width:auto" aria-label="Закрыть" data-act="dismiss">'+icon('close')+'</button></div>'+body
+}
+function list(keys){return keys.map(k=>`<button data-act="${k}">${k.startsWith('link')?fav(actions[k][0],palette[+k.slice(-1)]):icon(({tabs:'tabs',privacy:'shield',ai:'sparkle',settings:'gear'})[k]||k)}${actions[k]}</button>`).join('')}
+function commands(query=''){
+ if(query.trim()){
+  const key=Object.keys(actions).find(k=>actions[k].toLowerCase()===query.trim().toLowerCase())
+  if(key)return run(key)
+ }
+ pop('Вкладки и команды','<input id="filter" placeholder="Введите название или действие" aria-label="Искать"><div id="results"></div>',true)
+ const input=$('#filter')
+ input.value=query;input.oninput=()=>{$('#results').innerHTML=list(Object.keys(actions).filter(k=>actions[k].toLowerCase().includes(input.value.toLowerCase().trim())))||'<p>Совпадений нет</p>'}
+ input.oninput();input.focus()
+ input.onkeydown=e=>{if(e.key==='Enter')$('#results button')?.click()}
+}
+function run(k){
+ $('.pop').hidden=true
+ if(k==='dismiss')return
+ if(k==='new')return switchTo(0)
+ if(k==='find')return commands($('.search input').value)
+ if(k==='split'){paired=!paired;return render()}
+ if(k==='other'){active=1-active;return render()}
+ if(k==='compare')return pop('Сравнение инструментов','<p><b>Контур R2</b> · CHF 249</p><p>Для битов и семплов. 20 пэдов, 12 дорожек.</p><hr><p><b>Форма 16</b> · CHF 329</p><p>Для мелодий и аккордов. 16 клавиш, 8 голосов.</p><hr><p>Разница в цене — CHF 80.</p>')
+ if(k==='toggle'){$('.assistant').hidden=!$('.assistant').hidden;return}
+ if(['stop','allow','restart'].includes(k)){stopped=k==='stop';ok=k==='allow';return task()}
+ if(k==='privacy')return pop('Доступ к странице','<p>Камера и микрофон выключены.</p><p>Повторный доступ потребует вашего разрешения.</p>'+list(['settings']))
+ if(k==='ai')return switchTo(2)
+ if(k==='settings')return pop('Настройки макета','<button data-act="new">Спектр</button><button data-act="duet">Дуэт</button><button data-act="ai">Курс</button>')
+ if(k==='duet')return switchTo(1)
+ if(k==='history'||k==='tabs')return pop(actions[k],list(['link3','link2','link0','link1']))
+ if(k==='download')return pop('Загрузки','<p>Маршрут.pdf · 2,4 МБ</p><p>Загрузка завершена</p>')
+ if(k.startsWith('star')){
+  const key=mode+k, added=!bookmarks.has(key)
+  if(added)bookmarks.add(key);else bookmarks.delete(key)
+  screenEl.querySelector('[data-act="'+k+'"]').setAttribute('aria-pressed',added)
+  return note(added?'Закладка добавлена':'Закладка удалена')
+ }
+ if(k==='link2'||k==='tab0'&&mode===1)return switchTo(1)
+ if(k==='link3'||k==='tab0'&&mode===2)return switchTo(2)
+ if(k==='tab1'&&mode===2)return pop('Расписание поездов','<p>Северная — Центр</p><hr><p>14:42 — 16:05</p><p>16:30 — 17:53</p>')
+ if(k==='tab1'&&mode===1)return pop('Студия','<p>В проекте два инструмента. Сравните их по цене и назначению.</p><button data-act="compare">Сравнить</button>')
+ if(k==='tab2')return pop(mode===2?'Мои заметки':'Список покупок',mode===2?'<p>Выйти в полдень. Взять воду и дождевик.</p>':'<p>Синтезатор, кабель и наушники.</p>')
+ if(k==='link0'||k==='link1')return pop(actions[k],k==='link0'?'<p>Входящие · 2 письма</p><button data-act="link3">Новый маршрут вдоль озера</button><button data-act="link2">Подборка инструментов</button>':'<p>Сохранённые работы</p><button data-act="link2">Музыкальные инструменты</button>')
+ if(k==='reload')return render()
+ if(k==='back'||k==='forward')return switchTo((mode+(k==='back'?2:1))%3)
+}
+screenEl.onclick=e=>{
+ const btn=e.target.closest('[data-act]')
+ if(btn){e.preventDefault();run(btn.dataset.act)}
+ else if(!e.target.closest('.pop'))$('.pop').hidden=true
+}
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape')$('.pop').hidden=true
+ if((e.metaKey||e.ctrlKey)&&e.code==='KeyK'){e.preventDefault();commands()}
+})
+window.onhashchange=()=>{const idx=names.indexOf(location.hash.slice(1));if(idx>=0&&idx!==mode){mode=idx;render()}}
+mode=Math.max(names.indexOf(location.hash.slice(1)),0);render()
+</script></html>
