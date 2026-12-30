@@ -196,7 +196,7 @@
       <Switch label={item.title} checked={values.showSites} onchange={(showSites) => actions.onchange({ showSites })} />
     </Row>
   {:else if item.id === 'permissions'}
-    <Row title={item.title} hint="Что вы разрешили и запретили. Остальные сайты спросят сами" stacked>
+    <Row title={item.title} hint="Изменения действуют со следующего запроса. Чтобы остановить текущую запись, закройте вкладку сайта." stacked>
       <SitePermissionList
         {sites}
         onchange={(host, kind, value) => actions.onpermission?.(host, kind, value)}
@@ -208,8 +208,8 @@
     <Row
       title={item.title}
       hint={pristine
-        ? 'Во всех разделах всё и так по умолчанию'
-        : 'Сбросит все разделы, а не только внешний вид. Свои поисковики, картинка обоев и частые сайты останутся'}
+        ? 'Поисковик и оформление уже по умолчанию'
+        : 'Вернёт исходные настройки поиска и оформления. Разрешения сайтов сохранятся'}
     >
       <button type="button" class="btn" aria-disabled={pristine} onclick={() => (resetting = !pristine)}>Сбросить…</button>
     </Row>
@@ -277,9 +277,9 @@
   {#if resetting}
     <Dialog title="Вернуть все настройки по умолчанию?" onclose={() => (resetting = false)}>
       <p class="warn">
-        Это касается всех разделов, а не только внешнего вида: поисковик, оформление{features.verticalTabs
+        Поисковик, оформление{features.verticalTabs
           ? ', расположение вкладок'
-          : ''} и вид новой вкладки станут такими, как при первом запуске. Свои поисковики, картинка обоев и частые сайты
+          : ''} и вид новой вкладки станут такими, как при первом запуске. Разрешения сайтов, свои поисковики, картинка обоев и частые сайты
         останутся.
       </p>
       <div class="actions">

@@ -19,6 +19,14 @@ pub const SETTINGS_BRIDGE: &str = "encryptSettings";
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum SettingsCommand {
+    ForgetSite {
+        host: String,
+    },
+    SetPermission {
+        host: String,
+        kind: crate::permissions::Kind,
+        value: crate::permissions::Rule,
+    },
     /// Изменить и сохранить.
     Change {
         patch: SettingsPatch,
@@ -69,17 +77,21 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Optio
 #[serde(rename_all = "lowercase")]
 pub enum SettingsSection {
     NewTab,
+    Sites,
 }
 
 impl SettingsSection {
     pub fn id(self) -> &'static str {
         match self {
             Self::NewTab => "newtab",
+            Self::Sites => "sites",
         }
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
-        (id == Self::NewTab.id()).then_some(Self::NewTab)
+        [Self::NewTab, Self::Sites]
+            .into_iter()
+            .find(|section| section.id() == id)
     }
 }
 
@@ -87,6 +99,9 @@ impl SettingsSection {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase")]
 pub enum SettingsEvent {
+    Sites {
+        sites: crate::permissions::Sites,
+    },
     /// Все значения: при загрузке страницы и при каждом изменении, откуда бы оно ни было.
     Values {
         values: SettingsValues,

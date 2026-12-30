@@ -59,7 +59,10 @@ function reorder(ids: readonly string[]) {
 }
 
 export function receive(event: IpcEvent) {
-  if (event.type === 'Bookmarks') {
+  if (event.type === 'Permissions') {
+    const active = new Set(event.captures.map(c => String(c.tab)))
+    for (const tab of browser.tabs) tab.capturing = active.has(tab.id)
+  } else if (event.type === 'Bookmarks') {
     saved = new Set(event.items.flatMap((b) => b.url ? [b.url] : []))
     for (const tab of browser.tabs) tab.bookmarked = saved.has(tab.url)
   } else if (event.type === 'TabsChanged') {

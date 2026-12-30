@@ -11,6 +11,7 @@
 
 pub mod downloads;
 pub mod history;
+pub mod permissions;
 pub mod settings;
 
 use encrypt_core::tabs::{Tab, TabId};
@@ -38,6 +39,11 @@ pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum Command {
+    PermissionDecision {
+        id: String,
+        decision: permissions::Decision,
+    },
+    ShowPermissions,
     Star,
     /// Открыть рядом выбранную вкладку или новую, если id отсутствует.
     PairTabs {
@@ -143,6 +149,10 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase")]
 pub enum Event {
+    Permissions {
+        request: Option<permissions::Request>,
+        captures: Vec<permissions::Capture>,
+    },
     ComparisonText {
         request: u32,
         id: TabId,

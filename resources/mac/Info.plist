@@ -39,6 +39,8 @@
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Сайт запрашивает доступ к Bluetooth.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Определять ваше местоположение для сайтов, которым вы разрешили доступ.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Сайт запрашивает доступ к камере.</string>
 	<key>NSMicrophoneUsageDescription</key>

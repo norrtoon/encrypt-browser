@@ -15,7 +15,10 @@
   import Comparison from './chrome/Comparison.svelte'
   import IconButton from './chrome/IconButton.svelte'
   import BrowserChrome from './chrome/BrowserChrome.svelte'
-  import { onEvent, send } from './chrome/ipc'
+  import PermissionPrompt from './permissions/PermissionPrompt.svelte'
+  import CaptureMark from './permissions/CaptureMark.svelte'
+  import type { PermissionRequest } from './permissions/types'
+  import { onEvent, send, type IpcEvent } from './chrome/ipc'
   import { Popup } from './chrome/popup'
   import { actions, browser } from './chrome/tabs.svelte'
   import SuggestionPopup from './suggest/SuggestionPopup.svelte'
@@ -57,6 +60,8 @@
   }
 
   let downloads = $state.raw<Download[]>([])
+  let permission = $state.raw<PermissionRequest | null>(null)
+  let captures = $state.raw<Extract<IpcEvent, { type: 'Permissions' }>['captures']>([])
   let unseen = $state(false)
   let expanded = $state(false)
   let anchor: HTMLDivElement
@@ -153,7 +158,10 @@
   // сообщает новую тему из настроек.
   $effect(() =>
     onEvent((event) => {
-      if (event.type === 'FocusAddressBar') chrome?.focusAddress(event.select)
+      if (event.type === 'Permissions') {
+        permission = event.request
+        captures = event.captures
+      } else if (event.type === 'FocusAddressBar') chrome?.focusAddress(event.select)
       else if (event.type === 'PopupHidden') {
         popup.hide()
         suggestions.close()
@@ -178,6 +186,19 @@
     }),
   )
 </script>
+
+{#snippet prompt()}
+  {#if permission}
+    <PermissionPrompt request={permission} ondecide={(id, decision) => send({ type: 'PermissionDecision', id, decision })} />
+  {/if}
+{/snippet}
+
+{#snippet marks(id: string)}
+  {@const capture = captures.find(c => String(c.tab) === id)}
+  {#if capture}
+    <CaptureMark camera={capture.camera} microphone={capture.microphone} onclick={() => send({ type: 'ShowPermissions' })} />
+  {/if}
+{/snippet}
 
 {#snippet swapPanes()}
   <IconButton icon="swap" label="Поменять страницы местами" onclick={() => send({ type: 'SwapPanes' })} />
@@ -220,7 +241,7 @@
   fullscreen={browser.fullscreen}
   {suggestions}
   {actions}
-  nav={{ tools, swapPanes, comparePages, navigatePane: (id, url) => send({ type: 'NavigatePane', id: Number(id), url }) }}
+  nav={{ prompt: permission ? prompt : undefined, marks, tools, swapPanes, comparePages, navigatePane: (id, url) => send({ type: 'NavigatePane', id: Number(id), url }) }}
   {bookmarksBar}
 />
 

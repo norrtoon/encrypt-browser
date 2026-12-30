@@ -5,6 +5,7 @@
  * Мост отдельный от интерфейса (`chrome/ipc.ts`): управлять вкладками и навигацией
  * отсюда нельзя. Он есть только у страницы `encrypt://settings` (docs/ipc.md).
  */
+import type { PermissionKind, PermissionValue, SitePermissions } from '../permissions/types'
 import type { SectionId } from './sections'
 import type { EngineDraft, SettingsActions, SettingsValues } from './types'
 
@@ -15,6 +16,8 @@ export type StoredValues = Pick<
 >
 
 export type SettingsCommand =
+  | { type: 'SetPermission'; host: string; kind: PermissionKind; value: PermissionValue }
+  | { type: 'ForgetSite'; host: string }
   | { type: 'Change'; patch: Partial<Omit<StoredValues, 'customEngines'>> }
   | { type: 'PreviewAccent'; color: string }
   | { type: 'SaveEngine'; request: number; id: string | null; name: string; template: string }
@@ -22,6 +25,7 @@ export type SettingsCommand =
   | { type: 'Reset' }
 
 export type SettingsEvent =
+  | { type: 'Sites'; sites: Record<string, SitePermissions['values']> }
   | { type: 'Values'; values: StoredValues }
   | { type: 'EngineSaved'; request: number; error: string | null }
   | { type: 'OpenSection'; section: SectionId }
@@ -39,6 +43,8 @@ export function createBridge(send: (command: SettingsCommand) => void) {
   let request = 0
 
   const actions: Omit<SettingsActions, 'onpickwallpaper'> = {
+    onpermission: (host, kind, value) => send({ type: 'SetPermission', host, kind, value }),
+    onforgetsite: host => send({ type: 'ForgetSite', host }),
     onchange: ({ tabLayout, transparency, ...patch }) => {
       if (Object.keys(patch).length) send({ type: 'Change', patch })
     },

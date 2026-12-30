@@ -11,7 +11,7 @@
 </script>
 
 {#if camera || microphone}
-  <button type="button" aria-label="{label}. Управление" title={label} aria-haspopup="menu" {onclick}>
+  <button type="button" aria-label="{label}. Управление" title={label} {onclick}>
     {#if camera}<Icon name="camera" size={14} />{/if}
     {#if microphone}<Icon name="mic" size={14} />{/if}
   </button>

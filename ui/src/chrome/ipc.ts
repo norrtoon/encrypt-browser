@@ -29,8 +29,11 @@ export interface TabInfo {
 }
 
 /** Навигационные команды относятся к активной вкладке. */
+import type { PermissionRequest, PermissionDecision } from '../permissions/types'
 
 export type Command =
+  | { type: 'PermissionDecision'; id: string; decision: PermissionDecision }
+  | { type: 'ShowPermissions' }
   | import('../downloads/types').DownloadCommand
   | { type: 'Star' }
   | { type: 'NavigatePane'; id: number; url: string }
@@ -69,6 +72,7 @@ export type Command =
   | { type: 'HidePopup' }
 
 export type IpcEvent =
+  | { type: 'Permissions'; request: PermissionRequest | null; captures: { tab: number; camera: boolean; microphone: boolean }[] }
   | { type: 'ComparisonText'; request: number; id: number; text: string }
   | import('../downloads/types').DownloadsEvent
   | { type: 'Bookmarks'; items: Omit<import('../library/types').Bookmark, 'favicon'>[] }

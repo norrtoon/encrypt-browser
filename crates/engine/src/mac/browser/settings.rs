@@ -14,7 +14,7 @@ use super::*;
 /// Настройки профиля и то, что из них применено.
 #[derive(Default)]
 pub(super) struct Preferences {
-    store: Option<Settings>,
+    pub(super) store: Option<Settings>,
     pub(super) search: SearchSettings,
     theme: ThemeSettings,
     /// `None` — вид новой вкладки ещё не сохранён: до 1.5 его помнила сама страница.
@@ -391,7 +391,7 @@ pub(super) fn section_of(url: &str) -> Option<SettingsSection> {
 }
 
 /// Показывает настройки в окне, сразу в нужном разделе.
-fn show_section(window: WindowId, section: Option<SettingsSection>) {
+pub(super) fn show_section(window: WindowId, section: Option<SettingsSection>) {
     let open = pages::open_tab(window, OwnPage::Settings);
     if let (Some(tab), Some(section)) = (open, section) {
         if with_view(tab, |_| ()).is_none() {
@@ -451,6 +451,20 @@ fn send_to_settings(tab: TabId, event: &SettingsEvent) {
 pub(super) fn push_values_to(tab: TabId) {
     let values = state().prefs.values();
     send_to_settings(tab, &SettingsEvent::Values { values });
+    push_sites_to(tab);
+}
+fn push_sites_to(tab: TabId) {
+    send_to_settings(
+        tab,
+        &SettingsEvent::Sites {
+            sites: media::sites(),
+        },
+    );
+}
+pub(super) fn push_sites() {
+    for tab in pages::tabs(OwnPage::Settings) {
+        push_sites_to(tab);
+    }
 }
 
 /// Отправляет значения всем открытым страницам настроек.
@@ -469,6 +483,8 @@ pub(super) fn message_received(tab: TabId, json: &str) {
 
 fn handle_settings_command(tab: TabId, command: SettingsCommand) {
     match command {
+        SettingsCommand::ForgetSite { host } => media::forget(&host),
+        SettingsCommand::SetPermission { host, kind, value } => media::set_rule(host, kind, value),
         SettingsCommand::Change { patch } => change(|prefs| prefs.apply_patch(patch)),
         SettingsCommand::PreviewAccent { color } => {
             state().prefs.preview = Some((tab, color));

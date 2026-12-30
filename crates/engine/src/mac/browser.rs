@@ -32,6 +32,7 @@ mod downloads;
 mod duet;
 mod history;
 pub use bookmarks::star_active;
+mod media;
 mod pages;
 mod popup;
 mod session;
@@ -409,6 +410,7 @@ fn push_tabs(window: WindowId) {
         }
     };
     send_to_ui(window, &event);
+    media::sync(window);
 }
 
 /// Вкладка в том виде, в каком её видит интерфейс.
@@ -1409,7 +1411,9 @@ fn command_tab(command: &Command) -> Option<TabId> {
         | Command::DropTab { id, .. }
         | Command::SetTabMuted { id, .. }
         | Command::ShowTabMenu { id, .. } => Some(*id),
-        Command::Back
+        Command::PermissionDecision { .. }
+        | Command::ShowPermissions
+        | Command::Back
         | Command::Forward
         | Command::Reload
         | Command::Stop
@@ -1450,6 +1454,10 @@ fn handle_command(window: WindowId, command: Command) {
         }
     }
     match command {
+        Command::PermissionDecision { id, decision } => media::decide(window, &id, decision),
+        Command::ShowPermissions => {
+            settings::show_section(window, Some(encrypt_ipc::settings::SettingsSection::Sites))
+        }
         Command::Back => {
             if let Some(browser) = active_browser(window) {
                 browser.go_back();
@@ -1861,7 +1869,9 @@ pub fn new_app(config: Config) -> App {
 fn open_storage(profile_dir: Option<&PathBuf>) {
     let storage = Storage::open(profile_dir.map(PathBuf::as_path));
     storage.history().remove_expired(SystemTime::now());
-    let prefs = settings::load(storage.settings());
+    let store = storage.settings();
+    media::load(&store);
+    let prefs = settings::load(store);
     let mut state = state();
     state.prefs = prefs;
     state.bookmarks = storage.bookmarks();
@@ -1870,6 +1880,7 @@ fn open_storage(profile_dir: Option<&PathBuf>) {
 
 /// Дописывает базу перед выходом.
 pub fn close_storage() {
+    media::shutdown();
     downloads::shutdown();
     let storage = state().storage.take();
     if let Some(storage) = storage {
@@ -2790,6 +2801,10 @@ wrap_client! {
             Some(downloads::Handler::new())
         }
 
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            Some(media::SitePermissions::new(self.tab))
+        }
+
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(SiteDisplayHandler::new(self.tab))
         }
@@ -2830,6 +2845,9 @@ wrap_display_handler! {
     }
 
     impl DisplayHandler {
+        fn on_media_access_change(&self, _browser:Option<&mut Browser>, video:i32, audio:i32) {
+            if let Some(tab) = tab_id(self.tab) { media::capture(tab, video!=0, audio!=0); }
+        }
         fn on_address_change(
             &self,
             browser: Option<&mut Browser>,
@@ -2850,6 +2868,7 @@ wrap_display_handler! {
                 return;
             }
             let new_tab = is_new_tab_url(&url).then(|| url.clone());
+            media::navigated(id, &url);
             set_tab_url(id, url);
             history::address_changed(id, browser);
             if let Some(url) = new_tab {
@@ -2902,6 +2921,7 @@ wrap_display_handler! {
                 return;
             };
             let fullscreen = fullscreen != 0;
+            if fullscreen { media::cancel(id); }
             let window = state().window_of(id).map(|window| window.id);
             if let Some(window) = window {
                 popup::dismiss(window);
@@ -3062,6 +3082,7 @@ wrap_life_span_handler! {
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             if let Some(id) = tab_id(self.tab) {
+                media::closed(id);
                 settings::settings_closed(id);
             }
             browser_closed(browser);
